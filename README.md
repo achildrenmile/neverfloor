@@ -30,6 +30,8 @@ worth a look, and whoever uses a token they found there means it.
 
 ## Try it
 
+You need Go 1.27.5 or newer, nothing else.
+
 ```bash
 go run ./cmd/neverfloor
 ```
@@ -69,7 +71,7 @@ the log, but cannot change or leave out what was written before without `verify`
 another machine. With it you check the log, best on a copy of the data folder:
 
 ```bash
-neverfloor verify -data copy-of-data
+go run ./cmd/neverfloor verify -data copy-of-data   # asks for the first key
 ```
 
 From the moment of a takeover on, new entries prove nothing. A stolen machine or a broken card takes the log with it, so copy it regularly.
@@ -84,6 +86,8 @@ From the moment of a takeover on, new entries prove nothing. A stolen machine or
 - Two addresses in one incident used the same token. That does not prove that they are the same person: tokens can be passed on.
 - Run it in a network segment of its own from which nothing gets out. It does not replace updates, access rights or
   backups, and it does not notice an intruder who never touches it.
+- Answers stay in memory until they are read, so there is a limit for all visitors together. Who has many addresses can use it up; the
+  others then get "too many requests" for a while.
 - Whoever knows this project can recognise it. Make that harder with your own `names`, `trades`, provider and domain in the world file, and keep
   that file private.
 

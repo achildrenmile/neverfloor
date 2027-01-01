@@ -24,8 +24,9 @@ STATE = os.path.expanduser("~/.local/state/neverfloor/watch.json")
 ALARM, DOWN_AFTER, SUMMARY_HOUR, SINGLE = 3, 3, 8, 5
 T = {
     3: "{who} used bait at {when}", 4: "{who} used bait and tried to change something ({n}x) at {when}",
+    "no bait": "{who} tried to change something ({n}x) at {when}",
     "title": "Neverfloor level {level}", "more": "and {n} more", "many": "{n} new incidents of level 3 or more, {four} of them level 4",
-    "down": "The server has not answered three times", "up": "The server answers again",
+    "down": "The server has not given a proper answer three times", "up": "The server answers again",
     "day": "{day}: {n} incidents from {v} addresses. Level 1: {a}, 2: {b}, 3: {c}, 4: {d}", "test": "Messages arrive here",
 }
 
@@ -44,6 +45,19 @@ def addresses(incident):
     return out
 
 
+def proper(incidents):
+    """Only the incidents that are what they should be: a server that was taken over can send anything."""
+    out = []
+    for i in incidents if isinstance(incidents, list) else []:
+        try:
+            if isinstance(i["id"], str) and type(i["level"]) is int and 0 <= i["level"] <= 4 and moment(i["last"]) and all(
+                    isinstance(i.get(k) or [], list) for k in ("visitors", "changes", "clusters")):
+                out.append(i | {"visitors": [str(v) for v in i.get("visitors") or []]})
+        except (TypeError, KeyError, ValueError, OverflowError, AttributeError):
+            pass
+    return out
+
+
 def news(incidents, state, now):
     """What there is to tell, as (level, title, text). Changes state."""
     out, told = [], state.setdefault("told", {})
@@ -57,7 +71,7 @@ def news(incidents, state, now):
         for i in sorted(fresh, key=lambda i: i["last"]):
             who = addresses(i) or ["?"]
             name = who[0] + (" " + T["more"].format(n=len(who) - 1) if len(who) > 1 else "")
-            text = T[min(i["level"], 4)].format(who=name, when=moment(i["last"]).strftime("%H:%M"), n=len(i.get("changes") or []))
+            text = T["no bait" if i["level"] >= 4 and not i.get("clusters") else min(i["level"], 4)].format(who=name, when=moment(i["last"]).strftime("%H:%M"), n=len(i.get("changes") or []))
             out.append((i["level"], T["title"].format(level=i["level"]), text))
     yesterday = now.date() - dt.timedelta(days=1)
     if now.hour >= SUMMARY_HOUR and state.get("day", "") < now.date().isoformat():
@@ -118,7 +132,10 @@ def look(server):
     try:
         r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", server,
                             "curl -sf -m 20 http://127.0.0.1:9180/incidents.json"], capture_output=True, timeout=60)
-        return json.loads(r.stdout) or [] if r.returncode == 0 else None
+        if r.returncode != 0:
+            return None
+        got = json.loads(r.stdout)
+        return [] if got is None else got if isinstance(got, list) else None
     except (subprocess.TimeoutExpired, ValueError):
         return None
 
@@ -139,9 +156,10 @@ def watch(server):
     incidents = look(server)
     if incidents is None and not online():
         return  # it is this machine that has no network
-    todo = reach(incidents is not None, state)
+    good = proper(incidents)
+    todo = reach(incidents is not None and len(good) == len(incidents), state)
     if incidents is not None:
-        todo += news(incidents, state, dt.datetime.now().astimezone())
+        todo += news(good, state, dt.datetime.now().astimezone())
     for m in todo:
         desktop(*m)
     chat = read("telegram.chat")

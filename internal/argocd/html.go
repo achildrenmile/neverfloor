@@ -2,8 +2,6 @@ package argocd
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"html/template"
 	"io"
@@ -61,12 +59,6 @@ nav.pages{display:flex;gap:16px;align-items:center;color:var(--soft)}
 .login button{width:100%;margin-top:8px}
 .error{color:var(--bad)}
 `
-
-var policy = func() string {
-	sum := sha256.Sum256([]byte(css))
-	return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
-		"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-}()
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"css": func() template.CSS { return css },
@@ -159,9 +151,11 @@ func (c *call) render(code int, name string, data any, items ...*item) {
 
 func (c *call) page(path string) {
 	h := c.rw.Header()
-	h.Set("X-Frame-Options", "DENY")
+	// As the real one sends them. A policy of our own would be the same on every
+	// installation, and one search in a scan index would find them all.
+	h.Set("X-Frame-Options", "sameorigin")
 	h.Set("X-XSS-Protection", "1")
-	h.Set("Content-Security-Policy", policy)
+	h.Set("Content-Security-Policy", "frame-ancestors 'self';")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-cache, private, max-age=0")
 	m := c.r.Method

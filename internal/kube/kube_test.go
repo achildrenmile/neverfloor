@@ -321,6 +321,11 @@ func TestRealKubectl(t *testing.T) {
 	if err != nil {
 		t.Skip("kubectl is not installed")
 	}
+	try := exec.Command(bin, "version", "--client")
+	try.Env = []string{"HOME=" + t.TempDir(), "PATH=/nonexistent"}
+	if try.Run() != nil {
+		t.Skip("kubectl is a shim that needs its own environment; put the real one in the path")
+	}
 	b := start(t)
 	c, a := b.leaking()
 	dir := t.TempDir()

@@ -15,10 +15,13 @@ On the internet, a scan means nothing: every address is scanned all day. What co
 ## Install, update, copy
 
 ```bash
-deploy/deploy.sh ubuntu@203.0.113.7 my-world.json   # the same again for an update
-deploy/fetch.sh ubuntu@203.0.113.7                  # copies the log and checks the seals, once a day
-ssh -L 9180:127.0.0.1:9180 ubuntu@203.0.113.7       # then open http://127.0.0.1:9180
+deploy/deploy.sh ubuntu@203.0.113.7 my-world.json decoy.example.com   # without a name visitors use the address
+deploy/deploy.sh ubuntu@203.0.113.7 my-world.json                     # update; keeps name, secret and log, takes over a changed world
+deploy/fetch.sh ubuntu@203.0.113.7                                    # copies the log and checks the seals, at least once a day
+ssh -L 9180:127.0.0.1:9180 ubuntu@203.0.113.7                         # then open http://127.0.0.1:9180
 ```
+
+These run on your own machine and need Go 1.27.5 or newer, `ssh` and `rsync`.
 
 The first key of the log is shown to your machine alone and is kept in `~/.config/neverfloor/`. It is not in any log of the server.
 
@@ -29,14 +32,12 @@ The first key of the log is shown to your machine alone and is kept in `~/.confi
   to get out and stops if it can
 - security updates every night, with a restart at 04:00 if needed
 
-## Oracle Cloud
+## Cheap and free machines
 
-- Shape `VM.Standard.E2.1.Micro`, image Canonical Ubuntu 24.04. Always Free machines only exist in the home region, which is chosen when the
-  account is made.
-- Add ingress rules for 443, 6443 and 4000 (TCP, source `0.0.0.0/0`) to the security list of the subnet. The firewall inside the image is
-  opened by the installer.
-- Oracle may take back Always Free machines that are idle for seven days. Copy the log every day; a new machine is installed in a few minutes.
-- Give the machine no rights in the account: no instance principals, no dynamic group.
+- Some images refuse everything but SSH with a firewall of their own. The installer opens the three ports there; the firewall of the provider
+  is yours to open.
+- A machine without load or from a trial may be taken back. Copy the log often; a new machine is installed in a few minutes.
+- Give the machine no rights in your account with the provider.
 
 ## Certificate
 
@@ -52,3 +53,22 @@ real clusters do. By installing you accept the terms of Let's Encrypt, and the n
 of level 3 and 4, once a day how many there were, and when the server no longer answers. For Telegram, put the token of a bot into
 `~/.config/neverfloor/telegram.token`, write to the bot, and run `deploy/watch.py pair`. The server itself sends nothing and knows no token.
 Messages contain addresses, numbers and times only, never text from a visitor.
+
+To run both by themselves, put this into `~/.config/systemd/user/neverfloor-watch.service`
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=%h/neverfloor/deploy/watch.py ubuntu@203.0.113.7
+```
+
+and this into `neverfloor-watch.timer` next to it, then `systemctl --user enable --now neverfloor-watch.timer`. The same with `fetch.sh` and
+`OnCalendar=hourly`; its service needs `go` in the path.
+
+```ini
+[Timer]
+OnCalendar=*:0/5
+
+[Install]
+WantedBy=timers.target
+```

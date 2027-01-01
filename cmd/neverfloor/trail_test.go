@@ -25,6 +25,11 @@ func TestWholeTrail(t *testing.T) {
 	if err != nil {
 		t.Skip("kubectl is not installed")
 	}
+	try := exec.Command(kubectl, "version", "--client")
+	try.Env = []string{"HOME=" + t.TempDir()}
+	if try.Run() != nil {
+		t.Skip("kubectl is a shim that needs its own environment; put the real one in the path")
+	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "neverfloor")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {

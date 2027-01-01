@@ -31,6 +31,16 @@ class Watch(unittest.TestCase):
         self.assertNotIn("evil", text)
         self.assertIn("203.0.113.9", text)
 
+    def test_improper(self):
+        good = incident("a", 3)
+        bad = [1, None, {}, good | {"level": "4"}, good | {"last": "soon"}, good | {"last": None}, good | {"id": []}, good | {"visitors": 5}, good | {"level": True}]
+        self.assertEqual([i["id"] for i in watch.proper(bad + [good])], ["a"])
+        self.assertEqual(watch.proper({"a": 1}), [])
+
+    def test_change_without_bait(self):
+        self.assertNotIn("bait", watch.news([incident("a", 4, changes=["x"])], {}, NOW)[0][2])
+        self.assertIn("bait", watch.news([incident("a", 4, clusters=["x"])], {}, NOW)[0][2])
+
     def test_many_become_one(self):
         got = watch.news([incident(str(n), 3 + n % 2) for n in range(20)], {}, NOW)
         self.assertEqual(len(got), 1)

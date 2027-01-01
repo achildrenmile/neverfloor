@@ -111,12 +111,13 @@ type Recorder struct {
 	log  *Journal
 	key  []byte
 	seen func(*Event)
+	open crowd
 }
 
 // NewRecorder writes events to the journal. key is for masks, and seen, which
 // may be nil, gets every event after that, also those the journal has no room for.
 func NewRecorder(log *Journal, key []byte, seen func(*Event)) *Recorder {
-	return &Recorder{log: log, key: key, seen: seen}
+	return &Recorder{log: log, key: key, seen: seen, open: crowd{m: map[world.Visitor]int{}}}
 }
 
 var (
@@ -234,9 +235,46 @@ func (r *Recorder) Watch(decoy string, next http.Handler) http.Handler {
 			lim.charge(who, e.Cost)
 			r.write(e)
 		}()
+		// An answer stays in memory until it is read, and nobody has to read it.
+		leave, ok := r.open.enter(who)
+		if !ok {
+			Busy(sw)
+			return
+		}
+		defer leave()
 		q.Body = http.MaxBytesReader(sw, q.Body, maxBody)
 		next.ServeHTTP(sw, q.WithContext(context.WithValue(q.Context(), key{}, e)))
 	})
+}
+
+// Requests that are being answered, by all decoys together and for one visitor.
+const (
+	maxOpen    = 192
+	maxOpenOne = 24
+)
+
+type crowd struct {
+	mu  sync.Mutex
+	all int
+	m   map[world.Visitor]int
+}
+
+func (c *crowd) enter(v world.Visitor) (leave func(), ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.all >= maxOpen || c.m[v] >= maxOpenOne {
+		return nil, false
+	}
+	c.all++
+	c.m[v]++
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.all--
+		if c.m[v]--; c.m[v] == 0 {
+			delete(c.m, v)
+		}
+	}, true
 }
 
 type bucket struct {

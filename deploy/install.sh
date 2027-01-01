@@ -1,9 +1,12 @@
 #!/bin/bash
 # Installs Neverfloor on a fresh Ubuntu or Debian server. deploy.sh copies this folder there and runs it as root:
-#   install.sh <public address or name>
-# Running it again updates the program and keeps secret, world and log.
+#   install.sh <address of the server> [public address or name]
+# Running it again updates the program and keeps secret, log and, unless another is given, the public name. A changed world file is
+# taken over; the old one stays as world.json.old.
 set -euo pipefail
-host=${1:?public address or name missing}
+host=${2:-}
+if [[ -z $host && -r /etc/neverfloor/env ]]; then host=$(sed -n 's/^PUBLIC_HOST=//p' /etc/neverfloor/env); fi
+host=${host:-${1:?address of the server missing}}
 [[ $host =~ ^[A-Za-z0-9.-]+$ ]] || { echo "not an address or name: $host" >&2; exit 2; }
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 2; }
 cd "$(dirname "$0")"
@@ -23,7 +26,11 @@ install -d -m 0750 -g neverfloor /etc/neverfloor
 install -d -m 0700 -o neverfloor -g neverfloor /var/lib/neverfloor
 install -m 0755 neverfloor /usr/local/bin/neverfloor.new
 mv /usr/local/bin/neverfloor.new /usr/local/bin/neverfloor
-if [[ ! -e /etc/neverfloor/world.json ]]; then install -m 0640 -g neverfloor world.json /etc/neverfloor/world.json; fi
+if ! cmp -s world.json /etc/neverfloor/world.json; then
+  try=$(mktemp -d); /usr/local/bin/neverfloor init -data "$try" -world world.json >/dev/null; rm -rf "$try"  # stops here if it is wrong
+  if [[ -e /etc/neverfloor/world.json ]]; then cp -p /etc/neverfloor/world.json /etc/neverfloor/world.json.old; echo "The world has changed."; fi
+  install -m 0640 -g neverfloor world.json /etc/neverfloor/world.json
+fi
 install -m 0644 outgoing.nft /etc/neverfloor/outgoing.nft
 echo "PUBLIC_HOST=$host" >/etc/neverfloor/env
 install -m 0644 neverfloor.service neverfloor-cert.service neverfloor-cert.timer /etc/systemd/system/

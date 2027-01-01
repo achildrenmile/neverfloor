@@ -386,7 +386,7 @@ func TestSameObjectsAsKubernetes(t *testing.T) {
 
 func TestLoginNeverLogsThePassword(t *testing.T) {
 	b := newBench(t)
-	const secret = "Sup3r-geheim!"
+	const secret = "Sup3r-hidden!"
 	a := b.do("POST", "/api/v1/session", `{"username":"admin","password":"`+secret+`"}`)
 	if a.Code != 401 || a.body != `{"error":"Invalid username or password","code":16,"message":"Invalid username or password"}` {
 		t.Errorf("%d %s", a.Code, a.body)
@@ -572,7 +572,7 @@ func TestPagesEscapeAndRestrict(t *testing.T) {
 		if strings.Contains(a.body, "<img") {
 			t.Errorf("%s comes back as it is", p)
 		}
-		if h := a.Header(); h.Get("X-Frame-Options") == "" || !strings.HasPrefix(h.Get("Content-Security-Policy"), "default-src 'none'; style-src 'sha256-") {
+		if h := a.Header(); h.Get("X-Frame-Options") == "" || h.Get("Content-Security-Policy") != "frame-ancestors 'self';" {
 			t.Errorf("headers %v", h)
 		}
 		if strings.Contains(a.body, "ZgotmplZ") {

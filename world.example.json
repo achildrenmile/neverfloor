@@ -1,0 +1,8 @@
+{
+  "provider": "Halden Managed Hosting",
+  "domain": "halden-hosting.example",
+  "customers": 260,
+  "newCustomerDays": 9,
+  "kubeVersion": "v1.32.6",
+  "argoVersion": "v2.14.11"
+}

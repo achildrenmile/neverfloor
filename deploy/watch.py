@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Tells you about new incidents. Runs on your own machine, never on the server, so the server holds no credentials:
+
+  deploy/watch.py ubuntu@203.0.113.7   one look; made for a timer every five minutes
+  deploy/watch.py pair                 finds the chat with your Telegram bot and shows who it is
+  deploy/watch.py pair <chat id>       keeps it and sends a test
+
+Level 3 and 4 are told at once, and again when an incident gets worse; everything else once a day. Messages go to the desktop and,
+if ~/.config/neverfloor/telegram.token exists and a chat is paired, to Telegram. Nothing a visitor wrote gets into a message, only
+addresses, numbers and times.
+"""
+import datetime as dt
+import ipaddress
+import json
+import os
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+CONF = os.path.expanduser("~/.config/neverfloor")
+STATE = os.path.expanduser("~/.local/state/neverfloor/watch.json")
+ALARM, DOWN_AFTER, SUMMARY_HOUR, SINGLE = 3, 3, 8, 5
+T = {
+    3: "{who} used bait at {when}", 4: "{who} used bait and tried to change something ({n}x) at {when}",
+    "title": "Neverfloor level {level}", "more": "and {n} more", "many": "{n} new incidents of level 3 or more, {four} of them level 4",
+    "down": "The server has not answered three times", "up": "The server answers again",
+    "day": "{day}: {n} incidents from {v} addresses. Level 1: {a}, 2: {b}, 3: {c}, 4: {d}", "test": "Messages arrive here",
+}
+
+
+def moment(text):
+    return dt.datetime.fromisoformat(text).astimezone()
+
+
+def addresses(incident):
+    out = []
+    for v in incident.get("visitors") or []:
+        try:
+            out.append(str(ipaddress.ip_network(v, strict=False) if "/" in v else ipaddress.ip_address(v)))
+        except ValueError:
+            pass
+    return out
+
+
+def news(incidents, state, now):
+    """What there is to tell, as (level, title, text). Changes state."""
+    out, told = [], state.setdefault("told", {})
+    fresh = [i for i in incidents if i["level"] >= ALARM and i["level"] > told.get(i["id"], 0)]
+    for i in fresh:
+        told[i["id"]] = i["level"]
+    if len(fresh) > SINGLE:
+        top = max(i["level"] for i in fresh)
+        out.append((top, T["title"].format(level=top), T["many"].format(n=len(fresh), four=sum(i["level"] >= 4 for i in fresh))))
+    else:
+        for i in sorted(fresh, key=lambda i: i["last"]):
+            who = addresses(i) or ["?"]
+            name = who[0] + (" " + T["more"].format(n=len(who) - 1) if len(who) > 1 else "")
+            text = T[min(i["level"], 4)].format(who=name, when=moment(i["last"]).strftime("%H:%M"), n=len(i.get("changes") or []))
+            out.append((i["level"], T["title"].format(level=i["level"]), text))
+    yesterday = now.date() - dt.timedelta(days=1)
+    if now.hour >= SUMMARY_HOUR and state.get("day", "") < now.date().isoformat():
+        if "day" in state:  # not on the very first look
+            of = [i for i in incidents if moment(i["last"]).date() == yesterday]
+            level = [sum(i["level"] == n for i in of) for n in (1, 2, 3, 4)]
+            out.append((1, "Neverfloor", T["day"].format(day=yesterday.strftime("%-d %b"), n=len(of), v=len({a for i in of for a in addresses(i)}),
+                                                       a=level[0], b=level[1], c=level[2], d=level[3])))
+        state["day"] = now.date().isoformat()
+    alive = {i["id"] for i in incidents}
+    state["told"] = {k: v for k, v in told.items() if k in alive}
+    return out
+
+
+def reach(ok, state):
+    """Counts looks without an answer and tells once when the server is gone and once when it is back."""
+    if ok:
+        gone, state["failed"] = state.get("failed", 0) >= DOWN_AFTER, 0
+        return [(2, "Neverfloor", T["up"])] if gone else []
+    state["failed"] = state.get("failed", 0) + 1
+    return [(3, "Neverfloor", T["down"])] if state["failed"] == DOWN_AFTER else []
+
+
+def read(name):
+    try:
+        with open(os.path.join(CONF, name)) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def telegram(method, **body):
+    token = read("telegram.token")
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=json.dumps(body).encode(),
+                                 headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.load(r)["result"]
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Telegram says {e.code} to {method}") from None
+    except (OSError, ValueError):  # the original message may hold the token
+        raise RuntimeError(f"Telegram cannot be reached for {method}") from None
+
+
+def desktop(level, title, text):
+    subprocess.run(["notify-send", "-a", "Neverfloor", "-u", "critical" if level >= ALARM else "normal", title, text], check=False)
+
+
+def online():
+    try:
+        socket.create_connection(("1.1.1.1", 443), 5).close()
+        return True
+    except OSError:
+        return False
+
+
+def look(server):
+    try:
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", server,
+                            "curl -sf -m 20 http://127.0.0.1:9180/incidents.json"], capture_output=True, timeout=60)
+        return json.loads(r.stdout) or [] if r.returncode == 0 else None
+    except (subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def save(state):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE + ".new", "w") as f:
+        json.dump(state, f)
+    os.replace(STATE + ".new", STATE)
+
+
+def watch(server):
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        state = {}
+    incidents = look(server)
+    if incidents is None and not online():
+        return  # it is this machine that has no network
+    todo = reach(incidents is not None, state)
+    if incidents is not None:
+        todo += news(incidents, state, dt.datetime.now().astimezone())
+    for m in todo:
+        desktop(*m)
+    chat = read("telegram.chat")
+    if chat and read("telegram.token"):
+        queue = state.get("queue", []) + [list(m) for m in todo]
+        state["queue"] = queue[-50:]
+        save(state)  # a message is told twice rather than never
+        while state["queue"]:
+            level, title, text = state["queue"][0]
+            try:
+                telegram("sendMessage", chat_id=chat, text=f"{title}\n{text}", disable_notification=level < ALARM,
+                         link_preview_options={"is_disabled": True})
+            except RuntimeError as e:
+                print(e, file=sys.stderr)  # the next look tries again
+                break
+            state["queue"].pop(0)
+    save(state)
+
+
+def pair(chat=None):
+    if not read("telegram.token"):
+        sys.exit(f"no token in {CONF}/telegram.token")
+    if chat is None:
+        print("bot: @" + telegram("getMe")["username"])
+        chats = {u["message"]["chat"]["id"]: u["message"]["chat"] for u in telegram("getUpdates") if "message" in u}
+        for c in chats.values():
+            print(c["id"], c["type"], ascii(c.get("first_name", "")), ascii(c.get("username", "")))
+        if not chats:
+            print("nobody has written to the bot yet")
+        return
+    telegram("sendMessage", chat_id=int(chat), text="Neverfloor\n" + T["test"])
+    with open(os.path.join(CONF, "telegram.chat"), "w") as f:
+        f.write(str(int(chat)))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
+        sys.exit(__doc__)
+    pair(*sys.argv[2:3]) if sys.argv[1] == "pair" else watch(sys.argv[1])

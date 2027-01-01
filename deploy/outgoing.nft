@@ -1,0 +1,10 @@
+# The decoys may answer, never ask. Loaded before every start.
+table inet neverfloor
+delete table inet neverfloor
+table inet neverfloor {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid "neverfloor" ct state established,related accept
+    meta skuid "neverfloor" counter drop
+  }
+}

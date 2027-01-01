@@ -1,0 +1,12 @@
+[Unit]
+Description=Certificate of the platform gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/neverfloor-cert
+TimeoutStartSec=5min
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

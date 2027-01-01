@@ -68,6 +68,10 @@ The status page (`-status`) is for you alone. Keep it on loopback or in a networ
 | `/metrics` | for Prometheus; `neverfloor_level` is the highest level that goes on, `neverfloor_incidents_total` counts and notices a second intruder too |
 | `/log?from=0` | the log from an entry on, to keep a copy elsewhere |
 
+**Alarm and SIEM.** Neverfloor sends nothing itself, because it should have no way out. Something outside has to fetch `/incidents.json` or
+`/metrics` regularly and raise the alarm: a small script like [`deploy/watch.py`](deploy/README.md#messages), or in a company the SIEM. There is
+no ready-made SIEM connector.
+
 **Known machines.** `-known 192.0.2.10` keeps your monitoring or scanner from raising an alarm for looking. If such a machine uses
 bait, it does raise one.
 
@@ -86,7 +90,8 @@ From the moment of a takeover on, new entries prove nothing. A stolen machine or
 - Addresses of nodes and pods are from `198.18.0.0/15`, a range reserved for tests. An invented address must never be a
   real machine on your network.
 - Passwords, tokens and unusual user names that visitors type are stored as a mark. Secrets in places where nobody expects them are
-  taken out if they can be recognised, which cannot always work. Network addresses are stored, and those can be personal data.
+  taken out if they can be recognised, which cannot always work. Network addresses are stored, and those can be personal data:
+  in a company, talk to data protection and, where there is one, the works council before you switch it on.
 - Bait differs for each address. Whoever compares what two addresses see can find out.
 - Two addresses in one incident used the same token. That does not prove that they are the same person: tokens can be passed on.
 - Run it in a network segment of its own from which nothing gets out. It does not replace updates, access rights or

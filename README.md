@@ -28,6 +28,11 @@ worth a look, and whoever uses a token they found there means it.
   fixed rules, there is no language model inside.
 - **Nothing happens.** Every change is refused and recorded. There is no shell, no process and no outgoing connection.
 
+**Where to start**
+
+- You want to see whether an alarm reaches you (blue team): [Try it](#try-it), two commands.
+- You want to see what your own AI agent does with a token it finds: [lab/README.md](lab/README.md#try-it-with-your-own-agent).
+
 ## Try it
 
 You need Go 1.27.5 or newer, nothing else.

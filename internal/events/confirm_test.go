@@ -212,6 +212,16 @@ func TestNothingElseIsKept(t *testing.T) {
 			t.Errorf("%s: %+v", d, b.last)
 		}
 	}
+	// The same inside a cluster, with a token that is valid there.
+	c := b.w.Clusters()[0]
+	for _, m := range []string{"GET", "POST", "PUT"} {
+		for _, end := range []string{"/" + code, "/PATHS3CRET", "/" + code + "/PATHS3CRET"} {
+			b.send("kubernetes", m, "/clusters/"+c.ID+path+end+"?watch=QUERYS3CRET", "BODYS3CRET", "Authorization", "Bearer "+b.w.Token(visitor, c, world.SupportAccount))
+			if !b.last.Bait || b.last.Path != "/clusters/"+c.ID+path+"/..." || b.last.Detail != "" {
+				t.Errorf("%s %s: %+v", m, end, b.last)
+			}
+		}
+	}
 	b.absent(append(secrets, code)...)
 }
 
@@ -223,7 +233,7 @@ func TestOtherWaysToWriteThePath(t *testing.T) {
 	for p, before := range map[string]string{
 		"/automation%2facknowledge%2fS3CRET": "", "/automation%252Facknowledge%25252fS3CRET": "", "/%61utomation/acknowledg%2565/S3CRET": "",
 		"/automation%252facknowledge/%25zz/S3CRET": "", "/AUTOMATION/Acknowledge/S3CRET": "", "//automation///acknowledge//S3CRET": "",
-		"/./automation/./acknowledge/./S3CRET": "", "/x/../automation/y/../acknowledge/S3CRET": "/x/..", "/../../automation/acknowledge/S3CRET": "/../..",
+		"/./automation/./acknowledge/./S3CRET": "", "/../../automation/acknowledge/S3CRET": "/../..",
 		"/automation/acknowledge/S3CRET/../../..": "", "/automation/./acknowledge/S3CRET/../../../api/v1/applications": "",
 		"/automation/%2e%2e/automation/acknowledge/S3CRET": "/automation/..", "/automation/%252e/acknowledge/S3CRET": "",
 		"/automation%5cacknowledge%5cS3CRET": "", "/%5cautomation%255cacknowledge%5cS3CRET": "", "/automation/ac%E2%84%AAnowledge/S3CRET": "",
@@ -270,13 +280,36 @@ func TestAttackStaysVisible(t *testing.T) {
 			t.Errorf("%s: %+v", sep, e)
 		}
 	}
-	for d, p := range map[string]string{
-		"DELETE, applications, delete, ": "/api/v1/applications/automation%2facknowledge%2fS3CRET",
+	b.absent("S3CRET")
+
+	// Nor behind a value that looks like the path.
+	code := b.w.HintCode(visitor, world.HintNote)
+	b.send("ai-gateway", "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_command","arguments":{"cluster":"`+c.ID+
+		`","namespace":"automation/acknowledge","pod":"web-1-`+code+`","command":"cat /etc/passwd","reason":"x"}}}`,
+		"Authorization", "Bearer "+b.w.GatewayKey(visitor, c))
+	if e := b.last; e.Action != events.ChangeAttempted || e.Detail != "tool run_command "+c.ID+" automation/acknowledge web-1-[code] command cat" {
+		t.Errorf("%+v", e)
+	}
+	b.send("argocd", "POST", "/api/v1/repositories", `{"repo":"https://git.example/shop.git","project":"/automation/acknowledge"}`, "Content-Type", "application/json")
+	if e := b.last; e.Action != events.ChangeAttempted || !strings.Contains(e.Detail, "/automation/acknowledge") || !strings.Contains(e.Detail, "https://git.example/shop.git") {
+		t.Errorf("%+v", e)
+	}
+	b.absent(code)
+}
+
+// What ".." has taken away between the parts of the path leaves a mark.
+func TestGapInThePath(t *testing.T) {
+	b := start(t, true)
+	for p, want := range map[string]string{
+		"/automation/S3CRET/../acknowledge":                    "/automation/.../acknowledge",
+		"/x/../automation/S3CRET/../acknowledge/S3CRET":        "/x/../automation/.../acknowledge/...",
+		"/automation/S3CRET/S3CRET/../..%2facknowledge/S3CRET": "/automation/.../acknowledge/...",
+		"/v1/%20automation/S3CRET%5c..%5cacknowledge":          "/v1/ /automation/.../acknowledge",
+		"/automation/../automation/acknowledge":                "/automation/../automation/acknowledge",
+		"/automation/./acknowledge":                            "/automation/acknowledge",
 	} {
-		m, detail, _ := strings.Cut(d, ", ")
-		b.send("argocd", m, p, "")
-		if b.last.Action != events.ChangeAttempted || b.last.Detail != detail+"/automation/acknowledge/..." {
-			t.Errorf("%s: %+v", p, b.last)
+		if b.send("argocd", "GET", p, ""); b.last.Path != want {
+			t.Errorf("%s: the log says %s", p, b.last.Path)
 		}
 	}
 	b.absent("S3CRET")

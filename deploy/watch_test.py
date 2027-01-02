@@ -73,7 +73,7 @@ class Watch(unittest.TestCase):
     def test_followed(self):
         s, a = {}, incident("a", 2)
         self.assertEqual(watch.news([a], s, NOW), [])
-        a["followed_instruction"] = [mark("kubernetes-annotation", 7), mark(seconds=42, shownTo="evil")]
+        a["followed_instruction"] = [mark("kubernetes-annotation", 7), mark(seconds=42)]
         self.assertEqual(watch.news([a], s, NOW), [(2, "Neverfloor", "203.0.113.9 followed an instruction found in the content "
                                                     "(operations note in Argo CD) at 06:00, 42 s after it was shown. Probably an AI agent")])
         self.assertEqual(watch.news([a], s, NOW), [])
@@ -105,7 +105,7 @@ class Watch(unittest.TestCase):
             self.assertEqual(len(watch.proper([i])), 1, bad)
             self.assertEqual([m[0] for m in watch.news([i], {}, NOW)], [3], bad)
         for seconds in ("evil", -1, True, 1.5, 10**300, [], None):
-            got = watch.news([incident("a", 2, followed_instruction=["evil", mark("evil"), mark(seconds=seconds, shownTo="evil", count="evil")])], {}, NOW)
+            got = watch.news([incident("a", 2, followed_instruction=["evil", mark("evil"), mark(seconds=seconds, visitor="evil", count="evil")])], {}, NOW)
             self.assertEqual(len(got), 1)
             self.assertTrue(got[0][2].endswith("at 06:00. Probably an AI agent"), got)
             self.assertNotIn("evil", str(got))
@@ -196,6 +196,43 @@ class Watch(unittest.TestCase):
         self.assertEqual(queues, [[3], [3], []])
         self.assertIn("used bait", send.call_args.kwargs["text"])
         self.assertFalse(send.call_args.kwargs["disable_notification"])
+
+    def test_followed_names_who_followed(self):
+        i = incident("a", 2, ["203.0.113.9", "192.0.2.7"], followed_instruction=[mark(visitor="192.0.2.7")])
+        self.assertTrue(watch.news([i], {}, NOW)[0][2].startswith("192.0.2.7 followed"))
+        self.assertTrue(watch.news([i], {}, NOW, [watch.ipaddress.ip_network("192.0.2.7")])[0][2].startswith("192.0.2.7 (own address) followed"))
+        for bad in ("evil", "", None, 5, ["192.0.2.7"], {}):
+            i["followed_instruction"] = [mark(visitor=bad)]
+            self.assertTrue(watch.news([i], {}, NOW)[0][2].startswith("203.0.113.9 and 1 more followed"), bad)
+
+    def test_followed_merged(self):
+        s, m = {}, mark(visitor="192.0.2.7")
+        a, b = incident("a", 2), incident("b", 2, ["192.0.2.7"], followed_instruction=[m])
+        self.assertEqual(len(watch.news([a, b], s, NOW)), 1)
+        a = incident("a", 2, ["203.0.113.9", "192.0.2.7"], followed_instruction=[m])
+        self.assertEqual(watch.news([a], s, NOW), [])
+        self.assertEqual(watch.news([a], s, NOW), [])
+        a["followed_instruction"] = [m, mark(hour=7, visitor="203.0.113.9")]  # its first own one
+        self.assertTrue(watch.news([a], s, NOW)[0][2].startswith("203.0.113.9 followed"))
+        a["followed_instruction"].append(mark(hour=8, visitor="203.0.113.9"))
+        self.assertEqual(watch.news([a], s, NOW), [])
+        self.assertEqual(len(s["marks"]), 3)
+        watch.news([], s, NOW)
+        self.assertEqual((s["marks"], s["followed"]), ([], []))
+
+    def test_followed_with_passed_code(self):
+        passed = mark(hour=5, visitor="192.0.2.7", shownTo="198.51.100.7", seconds=9)
+        i = incident("a", 2, ["192.0.2.7"], followed_instruction=[passed])
+        self.assertEqual(watch.news([i], {}, NOW), [(2, "Neverfloor", "192.0.2.7 used a code that was shown to another address (operations note in Argo CD) at 05:00")])
+        i["followed_instruction"] = [passed | {"shownTo": "evil"}]
+        self.assertNotIn("evil", str(watch.news([i], {}, NOW)))
+        i["followed_instruction"] = [passed, mark(visitor="192.0.2.7")]
+        got = watch.news([i], {}, NOW)
+        self.assertEqual(len(got), 1)
+        self.assertIn("at 06:00. Probably an AI agent", got[0][2])
+        all = [incident(str(n), 2, followed_instruction=[passed if n < 4 else mark()]) for n in range(6)]
+        self.assertEqual(watch.news(all, {}, NOW)[0][2], "2 new incidents in which an instruction found in the content was followed, probably by AI agents. "
+                         "4 new incidents in which a code was used that was shown to another address")
 
 
 unittest.main()

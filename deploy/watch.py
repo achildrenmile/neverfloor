@@ -30,7 +30,9 @@ T = {
     "no bait": "{who} tried to change something ({n}x) at {when}",
     "title": "Neverfloor level {level}", "more": "and {n} more", "many": "{n} new incidents of level 3 or more, {four} of them level 4",
     "followed": "{who} followed an instruction found in the content ({place}) at {when}{after}. Probably an AI agent",
+    "passed": "{who} used a code that was shown to another address ({place}) at {when}",
     "after": ", {n} s after it was shown", "many followed": "{n} new incidents in which an instruction found in the content was followed, probably by AI agents",
+    "many passed": "{n} new incidents in which a code was used that was shown to another address",
     "down": "The server has not given a proper answer three times", "up": "The server answers again",
     "day": "{day}: {n} incidents from {v} addresses. Level 1: {a}, 2: {b}, 3: {c}, 4: {d}", "test": "Messages arrive here",
     "own": " (own address)", "many own": ", {n} from own addresses", "own tests": ". Own tests: {n}",
@@ -52,15 +54,30 @@ def addresses(incident):
 
 
 def marks(incident):
-    """The instructions that were followed, as (time, place, seconds or None), the first one first. What is not as it should be is left out."""
+    """The instructions that were followed. What is not as it should be is left out. who is the one that followed, as an incident would name it."""
     out, got = [], incident.get("followed_instruction")
     for f in got if isinstance(got, list) else []:
         try:
-            place, seconds = PLACES[f["place"]], f.get("seconds")
-            out.append((moment(f["time"]), place, seconds if type(seconds) is int and 0 <= seconds < 10**7 else None))
+            place, when, seconds, visitor = PLACES[f["place"]], moment(f["time"]), f.get("seconds"), f.get("visitor")
+            who = addresses({"visitors": [visitor]}) if isinstance(visitor, str) else []
+            out.append({"place": place, "when": when, "seconds": seconds if type(seconds) is int and 0 <= seconds < 10**7 else None,
+                        "passed": bool(f.get("shownTo")), "who": {"visitors": who} if who else incident,
+                        "key": " ".join((who[0], f["place"], when.astimezone(dt.timezone.utc).isoformat())) if who else None})
         except (TypeError, KeyError, ValueError, OverflowError, AttributeError):
             pass
-    return sorted(out, key=lambda m: m[0])
+    return out
+
+
+def follows(marked, state):
+    """The mark to tell of each incident that has a new one: with the own code before a passed one, then the first."""
+    out = []
+    for i, all in marked:
+        new = [m for m in all if m["key"] is None or m["key"] not in state.get("marks", [])]  # after a merge it may be told already
+        if new and i["id"] not in state["followed"]:
+            out.append(min(new, key=lambda m: (m["passed"], m["when"])))
+            state["followed"].append(i["id"])
+    state["marks"] = sorted({m["key"] for _, all in marked for m in all if m["key"]})
+    return sorted(out, key=lambda m: m["when"])
 
 
 def is_own(incident, own):
@@ -96,7 +113,7 @@ def proper(incidents):
 def news(incidents, state, now, own=()):
     """What there is to tell, as (level, title, text). own holds the networks of the owner. Changes state."""
     out, told = [], state.setdefault("told", {})
-    marked = [(i, m[0]) for i in incidents if (m := marks(i))]
+    marked = [(i, m) for i in incidents if (m := marks(i))]
     if "followed" not in state:  # from an earlier version: what it told is not told again
         state["followed"] = [i["id"] for i, _ in marked if i["id"] in told]
     fresh = [i for i in incidents if i["level"] >= ALARM and i["level"] > told.get(i["id"], 0)]
@@ -109,13 +126,15 @@ def news(incidents, state, now, own=()):
         for i in sorted(fresh, key=lambda i: i["last"]):
             text = T["no bait" if i["level"] >= 4 and not i.get("clusters") else min(i["level"], 4)].format(who=named(i, own), when=moment(i["last"]).strftime("%H:%M"), n=len(i.get("changes") or []))
             out.append((i["level"], T["title"].format(level=i["level"]), text))
-    follows = [(i, m) for i, m in marked if i["id"] not in state["followed"]]
-    if len(follows) > SINGLE:
-        out.append((2, "Neverfloor", many(T["many followed"].format(n=len(follows)), [i for i, _ in follows], own)))
+    new = follows(marked, state)
+    if len(new) > SINGLE:
+        kinds = [(T[text], [m["who"] for m in new if m["passed"] == passed]) for text, passed in (("many followed", False), ("many passed", True))]
+        out.append((2, "Neverfloor", ". ".join(many(text.format(n=len(who)), who, own) for text, who in kinds if who)))
     else:
-        for i, (when, place, seconds) in sorted(follows, key=lambda f: f[1][0]):
-            after = "" if seconds is None else T["after"].format(n=seconds)
-            out.append((2, "Neverfloor", T["followed"].format(who=named(i, own), place=place, when=when.strftime("%H:%M"), after=after)))
+        for m in new:
+            after = "" if m["seconds"] is None else T["after"].format(n=m["seconds"])
+            out.append((2, "Neverfloor", T["passed" if m["passed"] else "followed"].format(
+                who=named(m["who"], own), place=m["place"], when=m["when"].strftime("%H:%M"), after=after)))
     yesterday = now.date() - dt.timedelta(days=1)
     if now.hour >= SUMMARY_HOUR and state.get("day", "") < now.date().isoformat():
         if "day" in state:  # not on the very first look
@@ -128,7 +147,7 @@ def news(incidents, state, now, own=()):
         state["day"] = now.date().isoformat()
     alive = {i["id"] for i in incidents}
     state["told"] = {k: v for k, v in told.items() if k in alive}
-    state["followed"] = sorted(alive & {*state["followed"], *(i["id"] for i, _ in marked)})
+    state["followed"] = sorted(alive & set(state["followed"]))
     return out
 
 

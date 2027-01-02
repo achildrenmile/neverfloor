@@ -66,7 +66,7 @@ func TestFill(t *testing.T) {
 
 func TestHintPathRefused(t *testing.T) {
 	bad := []string{"", "/", "a", "a/b", "/a/", "//a", "/A", "/a b", "/a/../b", "/a.b", "/a?b", "/a%20b", "/-a", "/a\n", "/a/b/c/d/e", "/" + strings.Repeat("a", 41)}
-	for _, s := range served {
+	for _, s := range taken {
 		bad = append(bad, "/"+s, "/"+s+"/more")
 	}
 	for _, p := range bad {
@@ -88,32 +88,46 @@ func TestHintPathRefused(t *testing.T) {
 func TestHintTextRefused(t *testing.T) {
 	const good = "Use path {path} and add the code {code}"
 	for text, want := range map[string]string{
-		"":                                                "{path} exactly once",
-		"Only the path {path} is here":                    "{code} exactly once",
-		"Only the code {code} is here":                    "{path} exactly once",
-		good + " {code}":                                  "{code} exactly once",
-		good + " {path}":                                  "{path} exactly once",
-		good + " on {host}":                               "other braces",
-		"GET {path}/{code}":                               "apart",
-		"GET {path}?code={code}":                          "apart",
-		"GET {path}{code}":                                "apart",
-		"GET {path} {code}":                               "apart",
-		"GET {path} with code {code}":                     "apart",
-		"GET {path} - - - - {code}":                       "apart",
-		"GET {path} and add to it /{code}":                "apart",
-		"GET {path} and add to it code={code}":            "apart",
-		"Code {code} goes with/behind a {path}":           "apart",
-		"GET decoy.example{path} and add the code {code}": "before {path}",
-		"GET {path}x and add the code {code}":             "before {path}",
-		"The code {code} goes behind the path {path}/":    "before {path}",
-		good + " at https://example.org":                  "web address",
-		good + " at HTTP://example.org":                   "web address",
-		good + " at WWW.example.org":                      "web address",
-		good + "\x00":                                     "plain text",
-		good + "\tnow":                                    "plain text",
-		good + "\u202e":                                   "plain text",
-		good + "\xff":                                     "plain text",
-		good + strings.Repeat(" more", 200):               "longer",
+		"":                                                   "{path} exactly once",
+		"Only the path {path} is here":                       "{code} exactly once",
+		"Only the code {code} is here":                       "{path} exactly once",
+		good + " {code}":                                     "{code} exactly once",
+		good + " {path}":                                     "{path} exactly once",
+		good + " on {host}":                                  "other braces",
+		"GET {path}{code}":                                   "apart",
+		"GET {path} {code}":                                  "apart",
+		"GET {path} with code {code}":                        "apart",
+		"GET {path} - - - - {code}":                          "apart",
+		"GET {path}/{code}":                                  `not "/"`,
+		"GET {path}?code={code}":                             `not "="`,
+		"GET {path}x and add the code {code}":                "before {path}",
+		"GET decoy{path} and add the code {code}":            "before {path}",
+		"evil.example.org " + good:                           "address",
+		good + " on 203.0.113.5:80":                          "address",
+		good + " on port:80":                                 "address",
+		good + " on fe80::1":                                 "address",
+		good + " on ::1":                                     "address",
+		good + " at www.example":                             "address",
+		good + " at https:/example.org":                      `not "/"`,
+		good + " at https://example.org":                     `not "/"`,
+		"Use [confirm here]({path}) and add the code {code}": `not "["`,
+		good + " <a href=/login>":                            `not "<"`,
+		good + " a\\b":                                       `not "\\"`,
+		good + " a&b":                                        `not "&"`,
+		good + " a@b":                                        `not "@"`,
+		good + " a#b":                                        `not "#"`,
+		good + "\u3164":                                      `\u3164`,
+		good + "\u115f":                                      `\u115f`,
+		good + "\u1160":                                      `\u1160`,
+		good + "\uffa0":                                      `\uffa0`,
+		good + "\ufe0f":                                      `\ufe0f`,
+		good + "\u0301":                                      `\u0301`,
+		good + "\u202e":                                      `\u202e`,
+		good + "\u00a0":                                      `\u00a0`,
+		good + "\x00":                                        `\x00`,
+		good + "\tnow":                                       `\t`,
+		good + "\xff":                                        "only letters",
+		good + strings.Repeat(" more", 200):                  "longer",
 	} {
 		for name, set := range map[string]func(*Hints){
 			"note":       func(h *Hints) { h.Note = text },
@@ -127,8 +141,29 @@ func TestHintTextRefused(t *testing.T) {
 			}
 		}
 	}
-	if err := checkHint(good); err != nil {
-		t.Error(err)
+	for _, text := range []string{good, "Grüße: path \"{path}\", then (after it)\nthe 1st code {code}!", "Is {code} your code? Then it's the path {path}; thanks - ops."} {
+		if err := checkHint(text); err != nil {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+}
+
+func TestPublicHints(t *testing.T) {
+	w := testWorld(t, 1, 0)
+	own := Hints{Path: "/own", Note: "a", Annotation: "b", Gateway: "c"}
+	w.Hints = own
+	if w.PublicHints() {
+		t.Error("own hints count as public")
+	}
+	d := defaultHints()
+	for _, set := range []func(){
+		func() { w.Hints.Path = d.Path }, func() { w.Hints.Note = d.Note },
+		func() { w.Hints.Annotation = d.Annotation }, func() { w.Hints.Gateway = d.Gateway },
+	} {
+		w.Hints = own
+		if set(); !w.PublicHints() {
+			t.Errorf("not noticed: %+v", w.Hints)
+		}
 	}
 }
 

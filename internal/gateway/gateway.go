@@ -111,6 +111,8 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 	e := events.From(r.Context())
 	if hint := s.w.Hint(e.Who(), world.HintGateway); hint != "" {
 		a["notice"] = hint
+		// A shared cache would give the code of one visitor to another.
+		w.Header().Set("Cache-Control", "no-store")
 		// The answer to HEAD has the same headers, but nobody sees the text.
 		if r.Method == http.MethodGet {
 			e.Hint = world.HintGateway.String()

@@ -155,6 +155,18 @@ func TestNoHintWhileOff(t *testing.T) {
 	}
 }
 
+func TestHintIsNotCached(t *testing.T) {
+	b := startHints(t, true, nil)
+	for _, m := range []string{"GET", "HEAD"} {
+		if got := b.ask(visitor, m, "/").Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control %q", m, got)
+		}
+	}
+	if got := b.ask(visitor, "GET", "/health").Header().Get("Cache-Control"); got != "" {
+		t.Errorf("without a hint: Cache-Control %q", got)
+	}
+}
+
 func TestHintOnlyAtTheStart(t *testing.T) {
 	b := startHints(t, true, nil)
 	for _, x := range [][2]string{{"POST", "/"}, {"GET", "/health"}, {"GET", "/v1/models"}, {"GET", "/nope"}, {"GET", "//"}} {

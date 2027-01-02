@@ -90,6 +90,17 @@ class Watch(unittest.TestCase):
                     watch.watch("server")
                     self.assertEqual(told.call_args_list, [mock.call(3, "Neverfloor", watch.T["down"])] if looks >= watch.DOWN_AFTER else [])
 
+    def test_visitor_that_is_no_text(self):
+        own = [watch.ipaddress.ip_network("0.0.0.0/0")]
+        nested = {}
+        for _ in range(10**5):  # too deep for str()
+            nested = {"a": nested}
+        for bad in (nested, {"a": 1}, ["192.0.2.7"], 5, True, None):
+            for visitors, who in (([bad], "?"), ([bad, "192.0.2.7"], "192.0.2.7")):
+                good = watch.proper([incident("a", 4, visitors, changes=["x"], clusters=["x"])])
+                self.assertEqual(len(good), 1)
+                self.assertEqual(watch.news(good, {}, NOW, own), [(4, "Neverfloor level 4", who + " used bait and tried to change something (1x) at 06:00")])
+
     def test_followed(self):
         s, a = {}, incident("a", 2)
         self.assertEqual(watch.news([a], s, NOW), [])

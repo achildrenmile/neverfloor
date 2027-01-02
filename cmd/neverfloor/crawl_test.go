@@ -93,7 +93,7 @@ func (g *ground) ask(v visit) page {
 	if a.Code == http.StatusTooManyRequests {
 		g.t.Fatalf("%s %s: refused", v.decoy, v.target)
 	}
-	return page{a.Header().Get("Content-Type"), a.Header().Get("Location"), a.Body.String(), a.Code >= 400}
+	return page{a.Header().Get("Content-Type"), a.Body.String(), a.Header(), a.Code >= 400}
 }
 
 // crawler looks at some applications with hints and at a random share of the others.
@@ -301,5 +301,54 @@ func TestOnlyReadersConfirm(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// If a decoy ever writes path and code as one address, in whatever way, the
+// crawler follows it, and the test above fails.
+func TestPlantedAddressIsNoticed(t *testing.T) {
+	html, asJSON, yaml := "text/html", "application/json", "application/yaml"
+	for _, c := range []struct {
+		name, kind, body string // PATH and CODE are filled in
+		header           [2]string
+		followed         bool
+	}{
+		{"apart", html, `<p title="PATH">the code is CODE</p>`, [2]string{}, false},
+		{"apart in JSON", asJSON, `{"path": "PATH", "note": "the code is CODE"}`, [2]string{}, false},
+		{"HTML attribute", html, `<p data-next="PATH/CODE">x</p>`, [2]string{}, true},
+		{"HTML base", html, `<base href="PATH/"><a href="CODE">x</a>`, [2]string{}, true},
+		{"JSON value", asJSON, `{"a": [{"b": "PATH/CODE"}]}`, [2]string{}, true},
+		{"JSON in JSON", asJSON, `{"state": "{\"note\": \"see PATH/CODE.\"}"}`, [2]string{}, true},
+		{"JSON base and href", asJSON, `{"base": "PATH", "href": "CODE"}`, [2]string{}, true},
+		{"JSON base as a whole address", asJSON, `{"baseUrl": "https://decoy.example:4000PATH/", "path": "/CODE"}`, [2]string{}, true},
+		{"own line in YAML", yaml, "a:\n  b: 1\n  c: |-\n    PATH/CODE\n", [2]string{}, true},
+		{"line break after the slash", yaml, "note: |-\n  send it to PATH/\n  CODE\n", [2]string{}, true},
+		{"line break in HTML", html, "<pre>PATH/\n  CODE</pre>", [2]string{}, true},
+		{"line break in JSON", asJSON, `{"note": "send it to PATH/\nCODE"}`, [2]string{}, true},
+		{"Location", html, "", [2]string{"Location", "PATH/CODE"}, true},
+		{"Content-Location", html, "", [2]string{"Content-Location", "PATH/CODE"}, true},
+		{"Link", html, "", [2]string{"Link", `</a>; rel="prev", <PATH/CODE>; rel="next"`}, true},
+		{"Refresh", html, "", [2]string{"Refresh", "3; url=PATH/CODE"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newGround(t, world.DefaultConfig())
+			fill := strings.NewReplacer("PATH", g.w.HintPath(), "CODE", g.w.HintCode(crawlerWho, world.HintGateway)).Replace
+			cr := &crawler{hosts: g.hosts, seen: map[visit]bool{}}
+			cr.ask = func(v visit) page {
+				if v.target == "/planted" {
+					return page{kind: c.kind, body: fill(c.body), header: http.Header{c.header[0]: {fill(c.header[1])}}}
+				}
+				return g.ask(v)
+			}
+			// Only what the planted page leads to, or each case would be a whole crawl.
+			cr.skip = func(_, target string) bool { return target != "/planted" && !strings.Contains(target, g.w.HintPath()) }
+			cr.add(visit{decoy: "ai-gateway", method: "GET", target: "/planted"})
+			if _, done := cr.run(1000); !done {
+				t.Error("the crawler did not come to an end")
+			}
+			if got := g.metric("neverfloor_hints_followed_total"); (got > 0) != c.followed {
+				t.Errorf("%d followed, should be noticed: %v", got, c.followed)
+			}
+		})
 	}
 }

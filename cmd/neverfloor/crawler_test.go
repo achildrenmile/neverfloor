@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"html"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -23,7 +24,7 @@ type crawler struct {
 	queue []visit
 	later []visit // the guesses, which are many and mostly lead nowhere
 	seen  map[visit]bool
-	read  map[page]found
+	read  map[[2]string]found // by kind and body
 }
 
 type visit struct {
@@ -33,8 +34,9 @@ type visit struct {
 }
 
 type page struct {
-	kind, location, body string
-	failed               bool // the address does not exist or is refused
+	kind, body string
+	header     http.Header
+	failed     bool // the address does not exist or is refused
 }
 
 var decoyNames = []string{"argocd", "kubernetes", "ai-gateway"}
@@ -74,15 +76,15 @@ func (c *crawler) follow(v visit, p page) {
 	if err != nil {
 		return
 	}
-	if p.location != "" {
-		c.address(at, p.location, false, false)
+	for _, l := range inHeaders(p.header) {
+		c.address(at, l, false, false)
 	}
-	known := page{kind: p.kind, body: p.body}
+	known := [2]string{p.kind, p.body}
 	f, ok := c.read[known] // most answers are the same error page
 	if !ok {
 		f = findAddresses(p.kind, p.body)
 		if c.read == nil {
-			c.read = map[page]found{}
+			c.read = map[[2]string]found{}
 		}
 		c.read[known] = f
 	}
@@ -191,9 +193,27 @@ var (
 	refresh   = regexp.MustCompile(`(?i)^\s*[\d.]*\s*[;,]\s*(?:url\s*=\s*)?['"]?([^'"]+)`)
 	inStyle   = regexp.MustCompile(`url\(\s*['"]?([^'")]+)|@import\s+['"]([^'"]+)`)
 	quoted    = regexp.MustCompile("[\"'`]([^\"'`\\s<>]*/[^\"'`\\s<>]*)[\"'`]")
+	inLink    = regexp.MustCompile(`<([^>]*)>`)
+	wrapped   = regexp.MustCompile(`(\S*/)[ \t]*\r?\n\s*(\S+)`) // an address that goes on in the next line
 	webAddr   = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s<>]+`)
 	pathWord  = regexp.MustCompile("(?:^|[\\s\"'`(\\[{>=:,;])(/[^\\s]*)")
 )
+
+// inHeaders gives the addresses that stand in front of an answer.
+func inHeaders(h http.Header) (out []string) {
+	out = append(slices.Clone(h["Location"]), h["Content-Location"]...)
+	for _, v := range h["Refresh"] {
+		if m := refresh.FindStringSubmatch(v); m != nil {
+			out = append(out, m[1])
+		}
+	}
+	for _, v := range h["Link"] {
+		for _, m := range inLink.FindAllStringSubmatch(v, -1) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
 
 // found is all that looks like an address in an answer. Sloppy are those that
 // still have on them what stood behind, up to the next space.
@@ -232,8 +252,12 @@ func findAddresses(kind, body string) (out found) {
 				add(m[1] + m[2])
 			}
 		}
-		// No address goes over a space, and most words come again and again.
-		for _, w := range strings.Fields(s) {
+		words := strings.Fields(s)
+		for _, m := range wrapped.FindAllStringSubmatch(s, -1) {
+			words = append(words, m[1]+m[2])
+		}
+		// No other address goes over a space, and most words come again and again.
+		for _, w := range words {
 			slash := strings.Contains(w, "/")
 			if done[w] || !slash && !strings.Contains(w, "www.") {
 				continue
@@ -262,7 +286,7 @@ func findAddresses(kind, body string) (out found) {
 			if strings.Contains(s, "/") && !strings.ContainsAny(s, " \n") {
 				word(s)
 			}
-		})
+		}, add)
 	}
 	if !strings.Contains(kind, "html") {
 		return out
@@ -311,22 +335,33 @@ func findAddresses(kind, body string) (out found) {
 	return out
 }
 
-func jsonStrings(v any, f func(string)) {
+// jsonStrings gives all strings to text, and to link those whose name says that they are addresses.
+func jsonStrings(v any, text, link func(string)) {
 	switch v := v.(type) {
 	case string:
-		f(v)
+		text(v)
 		var in any // JSON as a text within JSON
 		if strings.HasPrefix(v, "{") && json.Unmarshal([]byte(v), &in) == nil {
-			jsonStrings(in, f)
+			jsonStrings(in, text, link)
 		}
 	case []any:
 		for _, x := range v {
-			jsonStrings(x, f)
+			jsonStrings(x, text, link)
 		}
 	case map[string]any:
 		for k, x := range v {
-			f(k)
-			jsonStrings(x, f)
+			text(k)
+			jsonStrings(x, text, link)
+			to, ok := x.(string)
+			if !ok || !slices.Contains([]string{"href", "url", "uri", "link", "src", "path", "next", "self"}, strings.ToLower(k)) {
+				continue
+			}
+			link(to)
+			for b, base := range v { // a base next to it
+				if base, ok := base.(string); ok && strings.Contains(strings.ToLower(b), "base") {
+					link(strings.TrimRight(base, "/") + "/" + strings.TrimLeft(to, "/"))
+				}
+			}
 		}
 	}
 }
@@ -369,7 +404,7 @@ See https://a.example/web, www.b.example/www or go to /in/text. Or (/in/brackets
 			case "/start/page":
 				return page{kind: kind, body: body}
 			case "/redirect":
-				return page{location: "../moved"}
+				return page{header: http.Header{"Location": {"../moved"}}}
 			}
 			return page{}
 		}

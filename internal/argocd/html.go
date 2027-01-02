@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/achildrenmile/neverfloor/internal/world"
 )
 
 // The pages are of our own design. They need no script and load nothing.
@@ -106,7 +104,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 <h2>History</h2><div class="panel"><table><tr><th>ID</th><th>Deployed</th><th>Revision</th><th>Author</th><th>Message</th></tr>
 {{range .History}}<tr><td>{{.ID}}</td><td>{{.At}}</td><td>{{.Revision}}</td><td>{{.Author}}</td><td>{{.Message}}</td></tr>{{end}}</table></div>
 <h2>Helm values</h2><div class="panel"><pre>{{.Spec.Source.Helm.Values}}</pre></div>
-<h2>Live manifests</h2><div class="panel">{{range .Manifests}}<details><summary>{{.Name}}</summary>{{if .Link}}<a href="{{.Link}}">Show in full</a>{{end}}<pre>{{.Text}}</pre></details>{{end}}</div>
+<h2>Live manifests</h2><div class="panel">{{range .Manifests}}<details><summary>{{.Name}}</summary>{{if .Link}}<p>Annotations are not shown here, <a href="{{.Link}}">show in full</a></p>{{end}}<pre>{{.Text}}</pre></details>{{end}}</div>
 {{template "foot"}}{{end}}
 
 {{define "node"}}{{template "head" .}}<h1>{{.Title}}</h1><p><a href="{{.Back}}">{{.App}}</a></p>
@@ -401,11 +399,12 @@ func (c *call) appPage(rest string) {
 	}
 	type manifest struct{ Name, Text, Link string }
 	// This page shows the note of an application, and an event holds one place. So
-	// it leaves out the text of the annotation. That stands on a page of its own
-	// for the deployment, at the address the real one uses.
-	self, annotated := "/applications/"+namespace+"/"+it.name(), it.hint(world.HintAnnotation) != ""
+	// it leaves out the annotations and says so. The whole object stands on a page of its own
+	// for the deployment, at an address like the one the real one uses.
+	// All applications are like that, or those with a hint would stand out.
+	self := "/applications/" + namespace + "/" + it.name()
 	node := "apps/Deployment/" + it.a.Namespace + "/" + it.a.Name + "/0"
-	if annotated && c.q.Get("node") == node {
+	if c.w.HintsOn() && c.q.Get("node") == node {
 		c.render(http.StatusOK, "node", struct {
 			base
 			App, Back, Text string
@@ -431,8 +430,8 @@ func (c *call) appPage(rest string) {
 	}
 	for _, k := range it.managed() {
 		o, link := it.manifest(k, true), ""
-		if annotated && k.kind == "Deployment" {
-			o["metadata"].(obj)["annotations"].(obj)[it.w.HintAnnotationName()] = "(long text)"
+		if c.w.HintsOn() && k.kind == "Deployment" {
+			delete(o["metadata"].(obj), "annotations")
 			link = self + "?" + url.Values{"node": {node}}.Encode()
 		}
 		data.Manifests = append(data.Manifests, manifest{k.kind + " " + k.name, yaml(o), link})
@@ -497,7 +496,7 @@ func writeYAML(b io.Writer, v any, indent string) {
 			return
 		}
 		// Whatever could be read as something else than text gets quotes.
-		if _, err := strconv.ParseFloat(v, 64); err == nil || v == "" || v == "true" || v == "false" || strings.Contains(v, ": ") || strings.ContainsAny(v[:1], "*&!%@`{}[]'\"#|>,?-") {
+		if _, err := strconv.ParseFloat(v, 64); err == nil || v == "" || v == "true" || v == "false" || strings.HasSuffix(v, ":") || strings.Contains(v, ": ") || strings.ContainsAny(v[:1], "*&!%@`{}[]'\"#|>,?-") {
 			fmt.Fprintf(b, "%q\n", v)
 			return
 		}

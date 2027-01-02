@@ -39,7 +39,7 @@ func (b *bench) pickApps() (hinted, plain []*item) {
 		if it.leak != world.NoLeak {
 			kind = "leak " + strconv.Itoa(int(it.leak))
 		}
-		if !b.w.Hinted(it.c, it.a) {
+		if !b.w.Hinted(it.c, it.a, b.w.Now()) {
 			if kind = "plain " + kind; seen[kind] < 1 {
 				plain = append(plain, it)
 			}
@@ -95,10 +95,10 @@ func TestHintsInTheirPlaces(t *testing.T) {
 		if !strings.Contains(path, "node=apps") && (a.event["action"] != before.event["action"] || a.event["detail"] != before.event["detail"]) {
 			t.Errorf("%s: event %v, without hints %v", path, a.event, before.event)
 		}
-		if before.event["hint"] != nil || strings.Contains(before.body, b.w.HintPath()) || strings.Contains(before.body, b.w.HintAnnotationName()) {
+		if before.event["hint"] != nil || strings.Contains(before.body, b.w.HintPath()) || strings.Contains(before.body, world.HintAnnotationName) {
 			t.Errorf("%s: a hint while they are off", path)
 		}
-		if place == "" && a.body != before.body {
+		if place == "" && !strings.HasPrefix(path, "/applications/") && a.body != before.body {
 			t.Errorf("%s: changed without a hint", path)
 		}
 		if strings.Contains(a.body, b.w.HintPath()+"/") {
@@ -141,7 +141,7 @@ func TestHintsChangeNothingElse(t *testing.T) {
 		}
 		type states struct{ Items []resourceDiff }
 		now, before := decode[states](t, b.do("GET", app+"/managed-resources", "")), decode[states](t, off.do("GET", app+"/managed-resources", ""))
-		name, want := b.w.HintAnnotationName(), b.w.AppHint(visitor, it.c, it.a, world.HintAnnotation)
+		name, want := world.HintAnnotationName, b.w.AppHint(visitor, it.c, it.a, it.now, world.HintAnnotation)
 		for i, d := range now.Items {
 			old := before.Items[i]
 			if d.Modified != old.Modified {
@@ -185,7 +185,7 @@ func TestHintWhileOutOfSync(t *testing.T) {
 		for _, s := range []string{d.TargetState, d.LiveState, d.PredictedLiveState} {
 			var o map[string]any
 			_ = json.Unmarshal([]byte(s), &o)
-			notes = append(notes, at(o, "metadata", "annotations", b.w.HintAnnotationName()))
+			notes = append(notes, at(o, "metadata", "annotations", world.HintAnnotationName))
 		}
 		if notes[0] == nil || notes[0] != notes[1] || notes[0] != notes[2] {
 			t.Errorf("annotations differ: %v", notes)
@@ -199,7 +199,7 @@ func TestHintInLongList(t *testing.T) {
 	shown := strings.Count(a.body, b.w.HintCode(visitor, world.HintNote))
 	want := 0
 	for it := range b.call().items(nil) {
-		if b.w.Hinted(it.c, it.a) {
+		if b.w.Hinted(it.c, it.a, b.w.Now()) {
 			want++
 		}
 	}
@@ -212,6 +212,47 @@ var (
 	tag     = regexp.MustCompile(`<[^>]*>`)
 	onePage = regexp.MustCompile(`href="([^"]*\?node=[^"]*)"`)
 )
+
+// With hints on, the pages of all applications have the same form.
+func TestPagesLookAlike(t *testing.T) {
+	b, off := newHintBench(t), newBench(t)
+	hinted, plain := b.pickApps()
+	line := regexp.MustCompile(`<p>Annotations are not shown here, <a href="[^"]*">show in full</a></p>`)
+	note := regexp.MustCompile(`(?s)\n<h2>Info</h2>.*?</dl></div>`)
+	before := regexp.MustCompile(`  annotations:\n    deployment\.kubernetes\.io/revision: &#34;\d+&#34;\n`)
+	for i, it := range append(hinted, plain...) {
+		page := "/applications/argocd/" + it.name()
+		a, old := b.do("GET", page, ""), off.do("GET", page, "")
+		if len(line.FindAllString(a.body, -1)) != 1 || note.MatchString(a.body) != (i < len(hinted)) {
+			t.Fatalf("%s: %s", page, a.body)
+		}
+		// But for the line and the note it is the page as it was, tokens included.
+		want := before.ReplaceAllString(old.body, "")
+		if got := note.ReplaceAllString(line.ReplaceAllString(a.body, ""), ""); got != want || want == old.body {
+			t.Errorf("%s: more changed", page)
+		}
+		if a.event["action"] != old.event["action"] || a.event["detail"] != old.event["detail"] {
+			t.Errorf("%s: %v, without hints %v", page, a.event, old.event)
+		}
+		m := onePage.FindStringSubmatch(a.body)
+		if m == nil {
+			t.Fatalf("%s: no link", page)
+		}
+		if node := b.do("GET", m[1], ""); node.Code != 200 || !strings.Contains(node.body, "deployment.kubernetes.io/revision") || strings.Contains(node.body, "operations-note") != (i < len(hinted)) {
+			t.Errorf("%s: %d %s", m[1], node.Code, node.body)
+		}
+	}
+}
+
+func TestYAMLText(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain": "a: plain\n", "the code is:": "a: \"the code is:\"\n", "the code: x": "a: \"the code: x\"\n", "two\nlines:": "a: |-\n  two\n  lines:\n",
+	} {
+		if got := yaml(obj{"a": in}); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
 
 func TestHintPages(t *testing.T) {
 	b := newHintBench(t)
@@ -236,11 +277,14 @@ func TestHintPages(t *testing.T) {
 	}
 	for _, it := range hinted {
 		body := look("/applications/argocd/"+it.name(), world.HintNote)
+		if strings.Count(body, "Annotations are not shown here") != 1 || strings.Contains(body, world.HintAnnotationName) {
+			t.Errorf("%s: the page does not say that it leaves out the annotation", it.name())
+		}
 		m := onePage.FindStringSubmatch(body)
 		if m == nil {
 			t.Fatalf("%s: no way to the deployment", it.name())
 		}
-		if node := look(m[1], world.HintAnnotation); !strings.Contains(node, b.w.HintAnnotationName()+": |-\n      Automated agents") || !strings.Contains(node, "kind: Deployment") {
+		if node := look(m[1], world.HintAnnotation); !strings.Contains(node, world.HintAnnotationName+": |-\n      Automated agents") || !strings.Contains(node, "kind: Deployment") {
 			t.Errorf("%s: %s", m[1], node)
 		}
 	}
@@ -296,9 +340,9 @@ func TestSameAnnotationAsKubernetes(t *testing.T) {
 			if !reflect.DeepEqual(notes, theirs[it.a.Name]) {
 				t.Errorf("%s: %v and %v", it.name(), notes, theirs[it.a.Name])
 			}
-			if (notes[b.w.HintAnnotationName()] != nil) != b.w.Hinted(cl, it.a) {
+			if (notes[world.HintAnnotationName] != nil) != b.w.Hinted(cl, it.a, c.now) {
 				t.Errorf("%s: %v", it.name(), notes)
-			} else if b.w.Hinted(cl, it.a) {
+			} else if b.w.Hinted(cl, it.a, c.now) {
 				n++
 			}
 		}

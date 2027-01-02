@@ -24,7 +24,7 @@ func (b *bench) hinted() (c world.Cluster, with, without world.App) {
 	for _, c := range b.w.Clusters() {
 		with, without = world.App{}, world.App{}
 		for _, a := range b.w.Apps(c) {
-			if b.w.Hinted(c, a) {
+			if b.w.Hinted(c, a, b.w.Now()) {
 				with = a
 			} else {
 				without = a
@@ -77,7 +77,7 @@ func TestAnnotation(t *testing.T) {
 		if strings.Contains(body, code) != x.shown || (e["hint"] == "kubernetes-annotation") != x.shown || !x.shown && e["hint"] != nil {
 			t.Errorf("%s %s: shown %v, event %v", x.method, x.path, strings.Contains(body, code), e)
 		}
-		if old["hint"] != nil || strings.Contains(before, b.w.HintPath()) || strings.Contains(before, b.w.HintAnnotationName()) {
+		if old["hint"] != nil || strings.Contains(before, b.w.HintPath()) || strings.Contains(before, world.HintAnnotationName) {
 			t.Errorf("%s %s: a hint while they are off", x.method, x.path)
 		}
 		if e["action"] != old["action"] || e["detail"] != old["detail"] {
@@ -100,7 +100,7 @@ func TestAnnotation(t *testing.T) {
 		return o
 	}
 	now, before := get(true), get(false)
-	delete(now["metadata"].(obj)["annotations"].(obj), b.w.HintAnnotationName())
+	delete(now["metadata"].(obj)["annotations"].(obj), world.HintAnnotationName)
 	if !reflect.DeepEqual(now, before) {
 		t.Errorf("more than the annotation changed:\n%v\n%v", now, before)
 	}

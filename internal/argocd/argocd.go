@@ -189,7 +189,7 @@ func (c *call) mark(it *item, answer []byte) {
 			c.e.Detail = events.Clip("token in "+it.name(), 200)
 		}
 	}
-	if c.r.Method == http.MethodHead || !it.w.Hinted(it.c, it.a) {
+	if c.r.Method == http.MethodHead || !it.w.Hinted(it.c, it.a, it.now) {
 		return // an answer to HEAD has no body
 	}
 	// No answer holds both, see appPage.

@@ -443,7 +443,7 @@ func (v *view) noteHint(e *events.Event, r *http.Request, shown []obj) {
 	}
 	code := v.w.HintCode(v.who, world.HintAnnotation)
 	for _, o := range shown {
-		if strings.Contains(text(o, "metadata", "annotations", v.w.HintAnnotationName()), code) {
+		if strings.Contains(text(o, "metadata", "annotations", world.HintAnnotationName), code) {
 			e.Hint = world.HintAnnotation.String()
 			return
 		}

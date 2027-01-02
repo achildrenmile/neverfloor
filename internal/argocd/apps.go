@@ -451,7 +451,9 @@ func (it *item) metadata() objectMeta {
 }
 
 // hint is the one for a place of this application, or nothing.
-func (it *item) hint(p world.HintPlace) string { return it.w.AppHint(it.e.Who(), it.c, it.a, p) }
+func (it *item) hint(p world.HintPlace) string {
+	return it.w.AppHint(it.e.Who(), it.c, it.a, it.now, p)
+}
 
 func (it *item) spec() appSpec {
 	s := appSpec{Source: it.source(it.a.Rollout), Destination: it.destination(), Project: it.project(),

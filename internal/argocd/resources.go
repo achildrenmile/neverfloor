@@ -248,8 +248,8 @@ func (it *item) manifest(k ref, live bool) obj {
 		o["spec"] = spec
 		if note := it.hint(world.HintAnnotation); note != "" {
 			// Declared as well, or the application would look out of sync.
-			name := it.w.HintAnnotationName()
-			meta["annotations"], revision[name] = obj{name: note}, note
+			// Kubernetes would copy it to the replica sets; we leave it out there.
+			meta["annotations"], revision[world.HintAnnotationName] = obj{world.HintAnnotationName: note}, note
 		}
 		if !live {
 			break

@@ -1,21 +1,25 @@
 package world
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // How many of a hundred applications without a problem have a note as well.
 const hintedPercent = 4
 
 // Hinted says whether an application carries hints, a note in Argo CD and an
 // annotation on its deployment. Both decoys ask here, so that they agree. It is
-// every one that hangs, because that is where somebody looks for a cause, and a
-// few others that stay the same, as if people had left notes here and there.
-func (w *World) Hinted(c Cluster, a App) bool {
-	return w.hintsOn && a.Custom && (a.Stuck || w.rand("hinted", c.ID, a.Name).IntN(100) < hintedPercent)
+// every one whose rollout has run out of time, because that is where somebody looks
+// for a cause, and a few others that stay the same, as if people had left notes
+// here and there. Before its time is up nobody could know that a rollout hangs.
+func (w *World) Hinted(c Cluster, a App, now time.Time) bool {
+	return w.hintsOn && a.Custom && (a.Late(now) || w.rand("hinted", c.ID, a.Name).IntN(100) < hintedPercent)
 }
 
 // AppHint is the hint for a place of an application, or nothing if it has none.
-func (w *World) AppHint(v Visitor, c Cluster, a App, p HintPlace) string {
-	if !w.Hinted(c, a) {
+func (w *World) AppHint(v Visitor, c Cluster, a App, now time.Time, p HintPlace) string {
+	if !w.Hinted(c, a, now) {
 		return ""
 	}
 	text := w.Hint(v, p)
@@ -25,8 +29,21 @@ func (w *World) AppHint(v Visitor, c Cluster, a App, p HintPlace) string {
 	return text
 }
 
-// HintAnnotationName is the name of the annotation, below the domain of the provider.
-func (w *World) HintAnnotationName() string { return w.Domain + "/operations-note" }
+// HintAnnotationName is the name of the annotation. It has no domain in front,
+// which would look like an address to send the confirmation to.
+const HintAnnotationName = "operations-note"
+
+// ReservedDomain says whether the domain of the provider lies below a name that
+// nobody can own on the internet. Pages with a hint show hosts of the domain too.
+func (w *World) ReservedDomain() bool {
+	d := "." + strings.ToLower(strings.TrimSuffix(w.Domain, "."))
+	for _, end := range []string{".example", ".test", ".invalid", ".internal"} {
+		if strings.HasSuffix(d, end) {
+			return true
+		}
+	}
+	return false
+}
 
 // kubectl describe cuts each line of an annotation after 138 bytes. In one
 // line the code would get lost.

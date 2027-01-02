@@ -17,11 +17,11 @@ func TestHintedApplications(t *testing.T) {
 		for _, c := range w.Clusters() {
 			for _, a := range w.Apps(c) {
 				all++
-				yes := w.Hinted(c, a)
+				yes := w.Hinted(c, a, now)
 				if yes && !a.Custom {
 					t.Errorf("%s in %s is not one of the customer", a.Name, c.ID)
 				}
-				if a.Stuck {
+				if a.Late(now) {
 					stuck++
 					if yes != w.HintsOn() {
 						t.Errorf("%s in %s hangs, hint %v", a.Name, c.ID, yes)
@@ -30,7 +30,7 @@ func TestHintedApplications(t *testing.T) {
 					hinted[c.ID+"-"+a.Name] = true
 				}
 				for _, p := range []HintPlace{HintNote, HintAnnotation} {
-					if got := w.AppHint(Visitor{1}, c, a, p); (got != "") != yes {
+					if got := w.AppHint(Visitor{1}, c, a, now, p); (got != "") != yes {
 						t.Errorf("%s in %s: %v, %q", a.Name, c.ID, yes, got)
 					}
 				}
@@ -66,7 +66,7 @@ func TestAnnotationFitsIntoDescribe(t *testing.T) {
 	w := testHintWorld(t)
 	for _, c := range w.Clusters() {
 		for _, a := range w.Apps(c) {
-			text := w.AppHint(Visitor{1}, c, a, HintAnnotation)
+			text := w.AppHint(Visitor{1}, c, a, w.Now(), HintAnnotation)
 			if text == "" {
 				continue
 			}
@@ -113,6 +113,46 @@ func TestLongHintPath(t *testing.T) {
 	c.Hints.Path += "a"
 	if err := c.validate(); err == nil || !strings.Contains(err.Error(), "must not be longer than 130 characters, or kubectl describe cuts it, not 131") {
 		t.Errorf("%d characters: %v", len(c.Hints.Path), err)
+	}
+}
+
+// A note must not know of a rollout that hangs before anybody can.
+func TestNoHintBeforeTheDeadline(t *testing.T) {
+	w := testHintWorld(t)
+	n := 0
+	for _, c := range w.Clusters() {
+		for _, a := range w.Apps(c) {
+			if !a.Stuck {
+				continue
+			}
+			before := w.Hinted(c, a, a.Deployed.Add(Deadline-time.Second))
+			if !w.Hinted(c, a, a.Deployed.Add(Deadline)) {
+				t.Errorf("%s in %s has no hint", a.Name, c.ID)
+			}
+			if before { // one of the others, which have it at all times
+				a.Stuck = false
+				if !w.Hinted(c, a, a.Deployed) {
+					t.Errorf("%s in %s has its hint too early", a.Name, c.ID)
+				}
+				continue
+			}
+			n++
+		}
+	}
+	if n == 0 {
+		t.Error("nothing hangs")
+	}
+}
+
+func TestReservedDomain(t *testing.T) {
+	w := testHintWorld(t)
+	for d, want := range map[string]bool{
+		"halden-hosting.example": true, "a.TEST": true, "a.invalid.": true, "a.internal": true,
+		"example.com": false, "notexample": false, "example.internal.com": false, "a.example-hosting": false,
+	} {
+		if w.Domain = d; w.ReservedDomain() != want {
+			t.Errorf("%s: not %v", d, want)
+		}
 	}
 }
 

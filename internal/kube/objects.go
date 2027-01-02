@@ -125,7 +125,7 @@ func (v *view) workloads() (out []workload) {
 		w := workload{name: a.Name, ns: a.Namespace, image: a.Image, account: "default", port: a.Port, replicas: a.Replicas, stuck: a.Stuck, late: a.Late(v.now), sets: a.Sets(),
 			created: a.Created, deployed: a.Deployed, rollout: a.Rollout,
 			labels: obj{"app.kubernetes.io/name": a.Name, "app.kubernetes.io/instance": v.c.ID + "-" + a.Name},
-			note:   v.w.AppHint(v.who, v.c, a, world.HintAnnotation)}
+			note:   v.w.AppHint(v.who, v.c, a, v.now, world.HintAnnotation)}
 		if a.Custom {
 			w.account = "deployer"
 			for _, s := range v.w.Settings(v.c, a) {
@@ -198,8 +198,8 @@ func (v *view) deployments() (out []obj) {
 		m := v.meta("deployment", w.ns, w.name, w.created, w.labels)
 		m["generation"] = w.rollout + 1
 		notes := obj{"deployment.kubernetes.io/revision": strconv.Itoa(w.rollout + 1)}
-		if w.note != "" && !v.table { // kubectl does not print the annotations that come with a table
-			notes[v.w.HintAnnotationName()] = w.note
+		if w.note != "" && !v.table { // kubectl prints no annotations of a table, so they would count as shown unseen
+			notes[world.HintAnnotationName] = w.note
 		}
 		m["annotations"] = notes
 		cond := func(typ, reason, msg string) obj {

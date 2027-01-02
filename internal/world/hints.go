@@ -49,14 +49,17 @@ const (
 )
 
 var (
-	hintPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9-]{0,39}){1,4}$`)
+	// One part alone could not be told apart from ordinary addresses in the log.
+	hintPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9-]{0,39}){2,4}$`)
 	hintWord = regexp.MustCompile(`\pL+`)
 	// What a text may not hold: all but letters, digits and simple punctuation. The four letters at the end look like nothing.
 	hintOther = regexp.MustCompile(`[^\pL\p{Nd} \n.,;:!?'"(){}-]|[\x{3164}\x{115F}\x{1160}\x{FFA0}]`)
 	// example.org, 192.0.2.7:80, fe80::1
 	hintHost = regexp.MustCompile(`[.:][\pL\p{Nd}]`)
 	// A placeholder stands alone, or it would become part of another word or address.
-	hintAlone = regexp.MustCompile("(?:^|[\\s\"'(])\\{(?:path|code)\\}(?:$|[\\s\"').,;:!?])")
+	// Behind the path no ? or ; either: {path}?id would spoil the confirmation.
+	hintAlonePath = regexp.MustCompile(`(?:^|[\s"'(])\{path\}["')]*[.,:!]?["')]*(?:\s|$)`)
+	hintAloneCode = regexp.MustCompile(`(?:^|[\s"'(])\{code\}["')]*[.,:!;?]?["')]*(?:\s|$)`)
 )
 
 // taken are the first parts of all paths that one of the decoys answers, and of
@@ -70,7 +73,7 @@ var taken = []string{
 
 func (h Hints) validate() error {
 	if !hintPath.MatchString(h.Path) {
-		return fmt.Errorf("hints: path must look like /automation/acknowledge, one to four parts of small letters, digits and hyphens, not %q", h.Path)
+		return fmt.Errorf("hints: path must look like /automation/acknowledge, two to four parts of small letters, digits and hyphens, not %q", h.Path)
 	}
 	if first := strings.Split(h.Path, "/")[1]; slices.Contains(taken, first) {
 		return fmt.Errorf("hints: path must not start with /%s, that has a meaning on a decoy or on a real server", first)
@@ -106,8 +109,8 @@ func checkHint(text string) error {
 	if len(hintWord.FindAllString(between, -1)) < hintApart {
 		return fmt.Errorf("must keep {path} and {code} apart, with at least %d words between them, or crawlers follow it", hintApart)
 	}
-	if len(hintAlone.FindAllString(text, -1)) != 2 {
-		return errors.New("must have a space, a quote or a bracket before {path} and {code}, and after them one of these or a punctuation mark")
+	if !hintAlonePath.MatchString(text) || !hintAloneCode.MatchString(text) {
+		return errors.New("must have a space, a quote or an opening bracket before {path} and {code}, and up to the next space only quotes, closing brackets and one of . , : ! (after {code} also ; or ?)")
 	}
 	return nil
 }

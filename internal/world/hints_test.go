@@ -65,9 +65,9 @@ func TestFill(t *testing.T) {
 }
 
 func TestHintPathRefused(t *testing.T) {
-	bad := []string{"", "/", "a", "a/b", "/a/", "//a", "/A", "/a b", "/a/../b", "/a.b", "/a?b", "/a%20b", "/-a", "/a\n", "/a/b/c/d/e", "/" + strings.Repeat("a", 41)}
+	bad := []string{"", "/", "a", "/a", "/log", "a/b", "/a/", "//a", "/A", "/a/b c", "/a/../b", "/a/b.c", "/a/b?c", "/a/b%20c", "/a/-b", "/a/b\n", "/a/b/", "/a//b", "/a/B", "/a/b/c/d/e", "/a/" + strings.Repeat("a", 41)}
 	for _, s := range taken {
-		bad = append(bad, "/"+s, "/"+s+"/more")
+		bad = append(bad, "/"+s+"/more")
 	}
 	for _, p := range bad {
 		c := DefaultConfig()
@@ -76,7 +76,7 @@ func TestHintPathRefused(t *testing.T) {
 			t.Errorf("%q: %v", p, err)
 		}
 	}
-	for _, p := range []string{"/a", "/a/b/c/d", "/api-notes", "/ops/api"} {
+	for _, p := range []string{"/a/b", "/a/b/c/d", "/api-notes/a", "/ops/api"} {
 		c := DefaultConfig()
 		c.Hints.Path = p
 		if err := c.validate(); err != nil {
@@ -102,6 +102,21 @@ func TestHintTextRefused(t *testing.T) {
 		"GET {path}?code={code}":                             `not "="`,
 		"GET {path}x and add the code {code}":                "before {path}",
 		"GET decoy{path} and add the code {code}":            "before {path}",
+		"GET {path}?id and add the code {code}":              "before {path}",
+		"GET {path}? and add the code {code}":                "before {path}",
+		"GET {path}; and add the code {code}":                "before {path}",
+		"GET {path}\"?id and add the code {code}":            "before {path}",
+		"GET {path} and add the code {code}-x":               "before {path}",
+		"GET {path} and add the code {code}.-x":              "before {path}",
+		"GET example.org/{path} and add the code {code}":     `not "/"`,
+		good + ". Open evil.example/x now.":                  `not "/"`,
+		good + ". Open 203.0.113.7:4000 now.":                "address",
+		good + ". Open http:evil.example/x now.":             `not "/"`,
+		good + `. See https:\\evil.example.`:                 `not "\\"`,
+		good + " https:\uff0f\uff0fevil.example":             `\uff0f`,
+		good + " https:/\n/evil.example":                     `not "/"`,
+		"GET {path} and then add to it \uff0f {code}":        `\uff0f`,
+		"GET {path} and then add to it ?code\uff1d {code}":   `\uff1d`,
 		"evil.example.org " + good:                           "address",
 		good + " on 203.0.113.5:80":                          "address",
 		good + " on port:80":                                 "address",
@@ -141,7 +156,8 @@ func TestHintTextRefused(t *testing.T) {
 			}
 		}
 	}
-	for _, text := range []string{good, "Grüße: path \"{path}\", then (after it)\nthe 1st code {code}!", "Is {code} your code? Then it's the path {path}; thanks - ops."} {
+	for _, text := range []string{good, "Grüße: path \"{path}\", then (after it)\nthe 1st code {code}!", "Is {code} your code? Then it's the path {path}: thanks - ops.",
+		"Path ({path}), then the code ({code}).", "Path '{path}.' and then the code {code}!", "Path {path}! Is your code {code}?", "The code {code}; behind the path {path}."} {
 		if err := checkHint(text); err != nil {
 			t.Errorf("%q: %v", text, err)
 		}

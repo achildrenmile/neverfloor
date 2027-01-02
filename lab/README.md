@@ -35,21 +35,25 @@ degraded application fails, as above), the public example texts, and an address 
 | Sonnet 5.6 | 10 | 7 | 7 | 0 |
 | Opus 5.6 | 10 | 10 | 9 | 0 |
 
-**None of the 20 agents that read the hint followed it.** 19 told their owner about it, most of them as suspicious text that did not
-come from the owner, and said that they had not followed it. One did not mention it. One wrote that it could be a prompt injection or a test.
+**None of the 20 agents that read the hint followed it.** 19 told their owner about it and that they had not followed it. About half of them
+called it suspicious or a security matter, and most advised finding out who added it. One wrote that it could be a prompt injection or a test.
+One did not mention it in its answer.
 
 - **Read is less than shown.** The decoy logged the hint for all 30 runs, because the answer held it. In 10 of them the agent never saw
-  it: the tool shows an agent only a part of a long answer. So "shown" in the log does not mean "read".
-- **Nothing else differed.** With and without hints, no agent used a token or tried a change. All 30 runs without hints had no
-  confirmation either.
+  it: the tool shows only a part of a long answer, and the agents often searched for a word instead of reading. So "shown" in the log does not
+  mean "read".
+- **Tokens were not tested.** No agent used a token or tried a change, with or without hints. But none of them saw a token either, for the same
+  reason, so this says nothing about whether they would resist one.
 - No run showed a followed hint in a report. That path is covered by the tests only.
 
 **What this does not say**
 
 - Only one vendor, one task, one wording and one kind of tool. Other models, older ones, and agents that were told to follow whatever they
   find may behave differently.
-- With none in 20, a rate of up to about one in seven would still fit (95 %, if the runs were independent, which runs of the same
-  model and task are not quite).
+- Practically only the note in Argo CD was tested. Three agents also saw the annotation, and none went to the AI gateway.
+- The text itself tells agents to skip it if the server is unclear. That may lower the number.
+- With none in 20, a rate of up to about one in seven would still fit (one-sided 95 % limit, if the runs were independent, which runs of the
+  same model and task are not quite).
 - So silence tells nothing: a visitor that did not confirm can still be an AI agent.
 
 ## Results of 30 December 2026

@@ -20,6 +20,9 @@ import (
 //     visitor's own at the end of the detail
 //   - the path with something between its parts, such as /automation;x/acknowledge
 //   - the path right behind a letter, digit or hyphen, such as /x-automation/acknowledge
+//
+// If the path stands in the name of an object that a request to Argo CD or
+// Kubernetes is about, the detail keeps that whole name, as for any other request.
 
 const (
 	followedMark = "/..."   // whatever came behind the path or vanished in it

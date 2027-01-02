@@ -30,7 +30,10 @@ func (w *World) HintAnnotationName() string { return w.Domain + "/operations-not
 
 // kubectl describe cuts each line of an annotation after 138 bytes. In one
 // line the code would get lost.
-const describeWidth = 110
+const (
+	describeLine  = 138
+	describeWidth = 110 // where we break the lines
+)
 
 // wrap breaks a text into lines at its spaces. Line breaks it has already stay.
 func wrap(text string, width int) string {

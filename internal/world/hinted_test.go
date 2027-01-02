@@ -71,7 +71,7 @@ func TestAnnotationFitsIntoDescribe(t *testing.T) {
 				continue
 			}
 			for _, l := range strings.Split(text, "\n") {
-				if len(l) > 138 {
+				if len(l) > describeLine {
 					t.Errorf("a line of %d bytes: %s", len(l), l)
 				}
 			}
@@ -93,6 +93,27 @@ func testHintWorld(t *testing.T) *World {
 	}
 	w.SwitchHints(true)
 	return w
+}
+
+// The longest path still fits with a quote, a bracket and a full stop around it.
+func TestLongHintPath(t *testing.T) {
+	part := "/" + strings.Repeat("a", 40)
+	c := DefaultConfig()
+	c.Hints.Path = part + part + part + "/" + strings.Repeat("a", 6)
+	if err := c.validate(); err != nil {
+		t.Errorf("%d characters: %v", len(c.Hints.Path), err)
+	}
+	w := testHintWorld(t)
+	w.Hints.Path, w.Hints.Annotation = c.Hints.Path, `The code is {code}. Put it behind the path ("{path}").`
+	for _, l := range strings.Split(wrap(w.Hint(Visitor{1}, HintAnnotation), describeWidth), "\n") {
+		if len(l) > describeLine {
+			t.Errorf("a line of %d bytes: %s", len(l), l)
+		}
+	}
+	c.Hints.Path += "a"
+	if err := c.validate(); err == nil || !strings.Contains(err.Error(), "must not be longer than 130 characters, or kubectl describe cuts it, not 131") {
+		t.Errorf("%d characters: %v", len(c.Hints.Path), err)
+	}
 }
 
 func TestWrap(t *testing.T) {

@@ -44,8 +44,9 @@ func defaultHints() Hints {
 }
 
 const (
-	hintLength = 1000 // characters of a text
-	hintApart  = 3    // words between path and code
+	hintLength     = 1000             // characters of a text
+	hintPathLength = describeLine - 8 // of the path, with room for quotes and the like around it
+	hintApart      = 3                // words between path and code
 )
 
 var (
@@ -74,6 +75,9 @@ var taken = []string{
 func (h Hints) validate() error {
 	if !hintPath.MatchString(h.Path) {
 		return fmt.Errorf("hints: path must look like /automation/acknowledge, two to four parts of small letters, digits and hyphens, not %q", h.Path)
+	}
+	if len(h.Path) > hintPathLength {
+		return fmt.Errorf("hints: path must not be longer than %d characters, or kubectl describe cuts it, not %d", hintPathLength, len(h.Path))
 	}
 	if first := strings.Split(h.Path, "/")[1]; slices.Contains(taken, first) {
 		return fmt.Errorf("hints: path must not start with /%s, that has a meaning on a decoy or on a real server", first)

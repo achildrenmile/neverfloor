@@ -109,6 +109,8 @@ go test ./...
 
 With `kubectl` in the path the tests also run the real program against the decoy.
 
+Why it is built the way it is: [docs/adr](docs/adr/README.md).
+
 Neverfloor has nothing to do with the Argo or Kubernetes projects. All companies in it are invented.
 
 ## License

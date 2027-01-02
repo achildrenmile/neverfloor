@@ -63,10 +63,11 @@ func what(s incident.Step) string {
 		events.BaitUsed: "Came in with bait", events.ChangeAttempted: "Tried to change something, was refused",
 	}[s.Action]
 	if s.Followed != "" {
+		// It may be the code of somebody else, so this says only what is sure.
 		if s.Action == events.Looked {
-			did = "Followed an instruction"
+			did = "Sent the code of a hint"
 		} else {
-			did += " and followed an instruction"
+			did += " and sent the code of a hint"
 		}
 		did += " (" + place(s.Followed) + ")"
 	}
@@ -121,7 +122,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 {{with .Clusters}}<dt>Opened with bait</dt><dd>{{range $i, $t := .}}{{if $i}}, {{end}}{{$t}}{{end}}</dd>{{end}}
 {{with .Handed}}<dt>Token moved</dt><dd>{{range .}}{{.}}<br>{{end}}</dd>{{end}}</dl>
 {{with .Changes}}<h2>What they wanted to change</h2><p>Nothing of this happened. The clusters do not exist.</p><ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
-{{with .Followed}}<h2>Hints that were followed</h2><p>Somebody or something followed an instruction found in the content, probably an AI agent. A person who reads the text can do the same.</p><ul>{{range .}}<li>{{place .Place}}: <time>{{clock .Time}}</time>{{with after .Seconds}}, {{.}}{{end}}{{if gt .Count 1}}, {{.Count}} times in all{{end}}{{with .ShownTo}}. The code was shown to {{.}} and passed on, or both addresses belong together{{end}}</li>{{end}}</ul>{{end}}
+{{with .Followed}}<h2>Codes of hints that came back</h2><p>{{if $.OnlyCodesOfOthers}}A code that was shown to another address was used here. An ordinary program can do that by opening a prepared link: a browser, a link preview or a monitoring.{{else}}Somebody or something followed an instruction found in the content, probably an AI agent. A person who reads the text can do the same.{{end}}</p><ul>{{range .}}<li>{{place .Place}}: <time>{{clock .Time}}</time>{{if gt (len $.Visitors) 1}} from {{.Visitor}}{{end}}{{with after .Seconds}}, {{.}}{{end}}{{if gt .Count 1}}, {{.Count}} times in all{{end}}{{with .ShownTo}}. The code was shown to {{.}}; how it got here is not known{{end}}</li>{{end}}</ul>{{if $.FollowedMore}}<p class="soft">{{$.FollowedMore}} more requests with such codes are only in the log.</p>{{end}}{{end}}
 <h2>What happened</h2><ol>{{range .Steps}}<li><time>{{span .}}</time><div><span class="level l{{weight .}}">{{what .}}</span>{{if gt (len $.Visitors) 1}} <span class="soft">from {{.Visitor}}</span>{{end}}{{with .Details}}<br>{{range .}}<code>{{.}}</code><br>{{end}}{{end}}</div></li>{{end}}</ol>
 {{if .Skipped}}<p class="soft">{{.Skipped}} more events are only in the log.</p>{{end}}
 {{with .Techniques}}<h2>MITRE ATT&amp;CK</h2><table>{{range .}}<tr><td>{{.ID}}</td><td>{{.Name}}</td><td>{{.Why}}</td></tr>{{end}}</table>{{end}}

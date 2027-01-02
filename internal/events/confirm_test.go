@@ -3,6 +3,7 @@ package events_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -134,7 +135,7 @@ func TestConfirmationBehindACluster(t *testing.T) {
 	code := b.w.HintCode(visitor, world.HintAnnotation)
 	target := "/clusters/" + c.ID + b.w.HintPath() + "/" + code
 	b.send("kubernetes", "GET", target, "")
-	if e := b.last; e.Followed != "kubernetes-annotation" || e.Cluster != c.ID || e.Path != b.w.HintPath()+"/..." {
+	if e := b.last; e.Followed != "kubernetes-annotation" || e.Cluster != c.ID || e.Path != "/clusters/"+c.ID+b.w.HintPath()+"/..." {
 		t.Errorf("%+v", e)
 	}
 	for decoy, target := range map[string]string{"argocd": target, "ai-gateway": target, "kubernetes": strings.Replace(target, c.ID, "nobody-prod", 1)} {
@@ -200,7 +201,7 @@ func TestNothingElseIsKept(t *testing.T) {
 				if p == path {
 					want = path
 				}
-				if b.last.Path != want || b.last.Detail != "" {
+				if b.last.Path != want || b.last.Detail != "" && !strings.Contains(b.last.Detail, " masked:") {
 					t.Errorf("%s %s %s: %+v", d, m, p, b.last)
 				}
 			}
@@ -214,39 +215,159 @@ func TestNothingElseIsKept(t *testing.T) {
 	b.absent(append(secrets, code)...)
 }
 
+// The log keeps what stands before the path, and nothing of what follows it.
 func TestOtherWaysToWriteThePath(t *testing.T) {
 	b := start(t, true)
-	c := b.w.Clusters()[0].ID
+	c := "/clusters/" + b.w.Clusters()[0].ID
 	code := b.w.HintCode(visitor, world.HintNote)
-	bait := b.w.Token(visitor, b.w.Clusters()[0], world.SupportAccount)
-	for _, p := range []string{
-		"/automation%2facknowledge%2fS3CRET", "/automation%252Facknowledge%25252fS3CRET", "/%61utomation/acknowledg%2565/S3CRET",
-		"/automation%252facknowledge/%25zz/S3CRET", "/AUTOMATION/Acknowledge/S3CRET", "//automation///acknowledge//S3CRET",
-		"/./automation/./acknowledge/./S3CRET", "/x/../automation/y/../acknowledge/S3CRET", "/../../automation/acknowledge/S3CRET",
-		"/automation/acknowledge/S3CRET/../../..", "/automation/./acknowledge/S3CRET/../../../api/v1/applications",
-		"/automation/%2e%2e/automation/acknowledge/S3CRET", "/automation/%252e/acknowledge/S3CRET", "/automation%5cacknowledge%5cS3CRET",
-		"/automation/acknowledge;S3CRET", "/automation/acknowledge=S3CRET", "/automation/acknowledge%3fcode=S3CRET", "/automation/acknowledge%20S3CRET",
-		"/automation/acknowledge/%00%ff%0aS3CRET", "/" + strings.Repeat("x/../", 200) + "automation/acknowledge/S3CRET",
-		"/clusters/" + c + "//automation/acknowledge/S3CRET", "/clusters/" + c + "/../automation/acknowledge/S3CRET",
-		"/clusters/" + c + "/../../automation/acknowledge/S3CRET", "/Clusters/nobody/automation%2facknowledge/S3CRET",
-		"/clusters/" + c + "/api/v1/secrets/../../../automation/acknowledge/S3CRET",
-		"/clusters/" + c + "/api/v1/namespaces/S3CRET/../../../../automation/acknowledge",
-		"/api/v1/applications/../../../automation/acknowledge/S3CRET",
+	for p, before := range map[string]string{
+		"/automation%2facknowledge%2fS3CRET": "", "/automation%252Facknowledge%25252fS3CRET": "", "/%61utomation/acknowledg%2565/S3CRET": "",
+		"/automation%252facknowledge/%25zz/S3CRET": "", "/AUTOMATION/Acknowledge/S3CRET": "", "//automation///acknowledge//S3CRET": "",
+		"/./automation/./acknowledge/./S3CRET": "", "/x/../automation/y/../acknowledge/S3CRET": "/x/..", "/../../automation/acknowledge/S3CRET": "/../..",
+		"/automation/acknowledge/S3CRET/../../..": "", "/automation/./acknowledge/S3CRET/../../../api/v1/applications": "",
+		"/automation/%2e%2e/automation/acknowledge/S3CRET": "/automation/..", "/automation/%252e/acknowledge/S3CRET": "",
+		"/automation%5cacknowledge%5cS3CRET": "", "/%5cautomation%255cacknowledge%5cS3CRET": "", "/automation/ac%E2%84%AAnowledge/S3CRET": "",
+		"/automation/acknowledge;S3CRET": "", "/automation/acknowledge=S3CRET": "", "/automation/acknowledge%3fcode=S3CRET": "", "/automation/acknowledge%20S3CRET": "",
+		"/automation/acknowledge/%00%ff%0aS3CRET": "", "/automation/acknowledgeS3CRET": "", "/automation/acknowledge-S3CRET": "",
+		"/v1/automation/acknowledge/S3CRET": "/v1", "/api/v1/automation/acknowledgeS3CRET": "/api/v1", "//h/automation/acknowledge/S3CRET": "//h",
+		c + "//automation/acknowledge/S3CRET": c, c + "/../automation/acknowledge/S3CRET": c + "/..",
+		"/Clusters/nobody/automation%2facknowledge/S3CRET":                "/Clusters/nobody",
+		c + "/api/v1/secrets/../../../automation/acknowledge/S3CRET":      c + "/api/v1/secrets/../../..",
+		c + "/api/v1/secrets%2f..%2f../../automation/acknowledge/S3CRET":  c + "/api/v1/secrets/../../..",
+		"/" + strings.Repeat("x", 285) + "/automation/acknowledge/S3CRET": "/" + strings.Repeat("x", 285), // the clipping goes through the path
 	} {
 		for _, d := range decoys {
 			for _, m := range []string{"GET", "DELETE"} {
-				b.send(d, m, strings.ReplaceAll(p, "S3CRET", "S3CRET"+code), "")
-				b.send(d, m, p, "", "Authorization", "Bearer "+bait)
-				if !strings.HasPrefix(b.last.Path, b.w.HintPath()) || b.last.Detail != "" {
-					t.Errorf("%s %s: %+v", d, p, b.last)
+				for _, q := range []string{p, strings.ReplaceAll(p, "S3CRET", "S3CRET"+code), strings.ReplaceAll(p, "S3CRET", code+"/S3CRET")} {
+					b.send(d, m, q, "")
+					if b.last.Path != before+"/automation/acknowledge/..." {
+						t.Errorf("%s %s: the log says %s", d, q, b.last.Path)
+					}
 				}
 			}
 		}
 	}
 	b.absent("S3CRET", code)
-	for _, p := range []string{"/automation", "/automation/acknowledged/x", "/automation/acknowledge-2", "/x/automation/acknowledge", "/clusters/a/b/automation/acknowledge", "/acknowledge"} {
+	for _, p := range []string{"/automation", "/automations/acknowledge", "/x-automation/acknowledge", "/acknowledge", "/automation/x/acknowledge"} {
 		if b.send("argocd", "GET", p, ""); b.last.Path != p {
 			t.Errorf("%s is another path, the log says %s", p, b.last.Path)
+		}
+	}
+}
+
+// An attack cannot hide behind the path of the hints.
+func TestAttackStaysVisible(t *testing.T) {
+	b := start(t, true)
+	c := b.w.Clusters()[0]
+	bait := b.w.Token(visitor, c, world.SupportAccount)
+	pod := "/clusters/" + c.ID + "/api/v1/namespaces/shop/pods/web-1/proxy"
+	for _, sep := range []string{"/", "%2f", "%5c", "%252f"} {
+		end := strings.ReplaceAll("/../../../../../../../../../automation/acknowledge/S3CRET", "/", sep)
+		b.send("kubernetes", "POST", pod+"/"+end, "", "Authorization", "Bearer "+bait)
+		e := b.last
+		if e.Action != events.ChangeAttempted || !e.Bait || e.Cluster != c.ID || !strings.HasPrefix(e.Path, pod+"/") ||
+			!strings.HasSuffix(e.Path, "/automation/acknowledge/...") || e.Detail != "create pods/proxy shop/web-1" {
+			t.Errorf("%s: %+v", sep, e)
+		}
+	}
+	for d, p := range map[string]string{
+		"DELETE, applications, delete, ": "/api/v1/applications/automation%2facknowledge%2fS3CRET",
+	} {
+		m, detail, _ := strings.Cut(d, ", ")
+		b.send("argocd", m, p, "")
+		if b.last.Action != events.ChangeAttempted || b.last.Detail != detail+"/automation/acknowledge/..." {
+			t.Errorf("%s: %+v", p, b.last)
+		}
+	}
+	b.absent("S3CRET")
+}
+
+func TestCodesAnywhere(t *testing.T) {
+	b := start(t, true)
+	for _, code := range []string{b.w.HintCode(visitor, world.HintNote), b.w.HintCode(stranger, world.HintGateway)} {
+		for p, want := range map[string]string{
+			"/CODE": "/[code]", "/acknowledge/CODE/x": "/acknowledge/[code]/x", "/xCODEy/CODECODE": "/x[code]y/[code][code]",
+			"/" + strings.Repeat("-", 289) + "CODE": "/" + strings.Repeat("-", 289) + "[code]", // clipped in the code
+			"/" + strings.Repeat("-", 299) + "CODE": "/" + strings.Repeat("-", 299),
+		} {
+			for _, x := range []string{code, strings.ToUpper(code), "%25" + fmt.Sprintf("%x", code[0]) + code[1:]} {
+				b.send("argocd", "GET", strings.ReplaceAll(p, "CODE", x), "", "User-Agent", "agent CODE "+x+" "+strings.Repeat(".", 145)+x)
+				if b.last.Path != want || !strings.HasPrefix(b.last.Agent, "agent CODE [code] ..") {
+					t.Errorf("%s: %+v", p, b.last)
+				}
+			}
+		}
+		b.send("argocd", "DELETE", "/api/v1/applications/"+code, "")
+		if b.last.Detail != "applications, delete, [code]" {
+			t.Errorf("%+v", b.last)
+		}
+		b.absent(code, code[:16])
+	}
+	// Here the decoy itself has clipped the code.
+	code := b.w.HintCode(visitor, world.HintNote)
+	b.send("argocd", "DELETE", "/api/v1/applications/"+strings.Repeat("-", 160)+code, "")
+	if !strings.HasSuffix(b.last.Detail, "-[code]") {
+		t.Errorf("%+v", b.last)
+	}
+	b.absent(code[:16])
+}
+
+// A path of one part may be a word that other addresses hold as well.
+func TestPathOfOnePart(t *testing.T) {
+	b := start(t, true)
+	b.w.Hints.Path = "/log"
+	c := "/clusters/" + b.w.Clusters()[0].ID
+	for p, want := range map[string]string{
+		"/log/S3CRET": "/log/...", c + "/log/S3CRET": c + "/log/...", "//LOG%2fS3CRET": "/log/...", "/log": "/log",
+		"/login": "/login", c + "/api/v1/namespaces/shop/pods/web-1/log": c + "/api/v1/namespaces/shop/pods/web-1/log",
+	} {
+		if b.send("kubernetes", "GET", p, ""); b.last.Path != want {
+			t.Errorf("%s: the log says %s", p, b.last.Path)
+		}
+	}
+	b.absent("S3CRET")
+}
+
+func BenchmarkHints(b *testing.B) {
+	for name, path := range map[string]string{"short": "/api/v1/session", "slashes": strings.Repeat("/", 26<<10), "letters": "/" + strings.Repeat("0", 26<<10)} {
+		for _, hints := range []bool{false, true} {
+			for _, refused := range []bool{false, true} {
+				b.Run(fmt.Sprintf("%s/hints=%v/refused=%v", name, hints, refused), func(b *testing.B) {
+					w, err := world.New(world.DefaultConfig(), bytes.Repeat([]byte{7}, 32), epoch, time.Now)
+					if err != nil {
+						b.Fatal(err)
+					}
+					w.SwitchHints(hints)
+					j, err := events.OpenJournal(b.TempDir(), 1<<30, 24*time.Hour)
+					if err != nil {
+						b.Fatal(err)
+					}
+					defer j.Close()
+					rec := events.NewRecorder(j, []byte("key"), nil)
+					rec.TakeConfirmations(w)
+					h := rec.Watch("argocd", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(404) }))
+					q := httptest.NewRequest("GET", "/", nil)
+					q.URL.Path = path
+					q.Header.Set("User-Agent", "curl/8.1 (task-runner)")
+					if refused {
+						for range 200 {
+							h.ServeHTTP(httptest.NewRecorder(), q)
+						}
+					}
+					n := 0
+					for b.Loop() {
+						if !refused { // another visitor each time, whose bucket is full
+							if n++; n%4000 == 0 {
+								b.StopTimer()
+								h = rec.Watch("argocd", http.NotFoundHandler())
+								b.StartTimer()
+							}
+							q.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:1", n>>16&255, n>>8&255, n&255)
+						}
+						h.ServeHTTP(httptest.NewRecorder(), q)
+					}
+				})
+			}
 		}
 	}
 }
@@ -287,7 +408,8 @@ func FuzzConfirmation(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Cleanup(func() { j.Close() })
-	rec := events.NewRecorder(j, []byte("key"), nil)
+	var e events.Event
+	rec := events.NewRecorder(j, []byte("key"), func(x *events.Event) { e = *x })
 	rec.TakeConfirmations(w)
 	f.Fuzz(func(t *testing.T, path string) {
 		for _, d := range decoys {
@@ -295,8 +417,7 @@ func FuzzConfirmation(f *testing.F) {
 			q.URL.Path = path
 			rec.Watch(d, http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), q)
 			q.URL.Path = "/automation/acknowledge/" + path
-			var e events.Event
-			rec.Watch(d, http.HandlerFunc(func(_ http.ResponseWriter, q *http.Request) { e = *events.From(q.Context()) })).ServeHTTP(httptest.NewRecorder(), q)
+			rec.Watch(d, http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), q)
 			if e.Path != "/automation/acknowledge" && e.Path != "/automation/acknowledge/..." {
 				t.Errorf("%q: the log says %q", path, e.Path)
 			}

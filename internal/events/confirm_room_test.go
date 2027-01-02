@@ -31,4 +31,10 @@ func TestConfirmationHasRoomOfItsOwn(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Errorf("read %d confirmations, %v", n, err)
 	}
+	_, _, before := j.Stats()
+	for j.Add(&Event{Time: now, Visitor: "192.0.2.1", Followed: "argocd-note"}) == nil {
+	}
+	if _, _, after := j.Stats(); after-before > shareFollows+1000 {
+		t.Errorf("confirmations of one visitor take %d bytes", after-before)
+	}
 }

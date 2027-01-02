@@ -75,7 +75,7 @@ more by itself.
 
 **What it does not tell**
 
-- It proves no AI: a person can read the text and do the same.
+- It proves no AI: a person can read the text and do the same. So could a program that tries out every word of a page behind known paths.
 - Not following says nothing about who it was. How often agents follow a hint is not measured yet.
 - A code that was shown to another address can come from a prepared link. The report says so and does not join the two incidents.
 - An agent behind a proxy, or one that reads a copy, may ask the wrong server. The built-in texts tell it to skip the hint then, but nothing
@@ -145,6 +145,9 @@ go test ./...
 ```
 
 With `kubectl` in the path the tests also run the real program against the decoy.
+
+`deploy/outgoing_test.sh` shows that the firewall rule lets the decoys answer and blocks every new connection of their user. It needs no
+root, changes nothing on your computer, and says so if something it needs is missing.
 
 Why it is built the way it is: [docs/adr](docs/adr/README.md).
 

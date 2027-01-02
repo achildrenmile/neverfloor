@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,22 +22,36 @@ import (
 
 const module = "github.com/achildrenmile/neverfloor/"
 
-// Packages that nothing but tests may use: they open connections, start
-// programs or get around the checks of the language.
-var noPackage = []string{"C", "unsafe", "plugin", "os/exec", "log/syslog", "net/rpc", "net/rpc/jsonrpc", "net/smtp",
-	"net/http/httputil", "net/http/httptest", "net/http/cookiejar", "net/http/httptrace", "net/textproto", "debug/", "testing"}
+// The packages the program may use. Whoever needs another one looks first whether
+// it can open a connection or start a program.
+var packages = strings.Fields(`bufio bytes cmp compress/gzip context crypto/aes crypto/cipher crypto/ecdsa crypto/elliptic crypto/hmac
+	crypto/rand crypto/sha256 crypto/tls crypto/x509 crypto/x509/pkix encoding/base32 encoding/base64 encoding/binary encoding/hex
+	encoding/json encoding/pem errors flag fmt html/template io io/fs iter log maps math math/big math/rand/v2 net net/http net/netip
+	net/url os os/signal path/filepath regexp runtime/debug slices strconv strings sync syscall time unicode unicode/utf8`)
 
-// Of these packages only a few things are needed, and all others count as a way out.
+// Of these packages only some things are fine, and all others count as a way out. Constants are always fine.
 var onlyThese = map[string]string{
-	"net":        "Addr Conn IPNet InterfaceAddrs JoinHostPort Listen Listener ParseIP SplitHostPort",
-	"crypto/tls": "Certificate Config RequestClientCert VersionTLS12 X509KeyPair",
-	"syscall":    "SIGTERM",
+	"net":        "Addr Conn IP IPNet InterfaceAddrs JoinHostPort Listen Listener ParseIP SplitHostPort",
+	"crypto/tls": "Certificate Config ConnectionState X509KeyPair",
+	"syscall":    "",
+	"os":         "Args Exit File Interrupt MkdirAll Open OpenFile ReadDir ReadFile Remove Stat Stderr Stdin Stdout WriteFile",
+	"net/http": "ErrServerClosed Error HTTP2Config Handler HandlerFunc Header LocalAddrContextKey MaxBytesError MaxBytesReader " +
+		"NewResponseController NewServeMux NotFound Redirect Request ResponseController ResponseWriter ServeMux Server StatusText",
 }
 
-// The server side of net/http is large, so here stands what belongs to a client.
-var notThese = map[string]string{
-	"net/http": "Client ClientConn DefaultClient DefaultTransport Get Head NewClientConn Post PostForm ProxyFromEnvironment ProxyURL RoundTripper Transport",
-	"os":       "StartProcess",
+// Listening to a name asks the DNS for it. So these are the only lines of main.go that have
+// to do with it, each one once. All addresses come from the settings of the owner.
+var listening = []string{
+	`kubeServer := server(*kubeAddr, rec.Watch("kubernetes", kube.New(w, rec, kubeBase, aiBase, kubeCert.CA)), kubeCert.Server)`,
+	`servers := []*http.Server{`,
+	`server(*argoAddr, rec.Watch("argocd", argocd.New(w, rec, kubeBase)), argoCert.Server),`,
+	`server(*aiAddr, rec.Watch("ai-gateway", gateway.New(w, rec, kubeBase)), aiCert.Server),`,
+	`own := &http.Server{Addr: *statusAddr, Handler: status.New(tracker, journal, logDir), ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 5 * time.Minute}`,
+	`ownListener, err := net.Listen("tcp", own.Addr)`,
+	`l, err := net.Listen("tcp", s.Addr)`,
+	`func server(addr string, h http.Handler, cert tls.Certificate) *http.Server {`,
+	`return &http.Server{`,
+	`Addr: addr, Handler: h,`,
 }
 
 type goPackage struct {
@@ -54,7 +69,7 @@ type source struct {
 
 func programSource(t *testing.T) *source {
 	// The packages behind "--" are only for the planted calls.
-	args := strings.Fields("list -export -deps -json=ImportPath,Dir,Export,Standard,GoFiles,CgoFiles,IgnoredGoFiles,SFiles,CFiles,SysoFiles,Error -- . net/http/httputil net/rpc net/smtp os/exec unsafe")
+	args := strings.Fields("list -export -deps -json=ImportPath,Dir,Export,Standard,GoFiles,CgoFiles,IgnoredGoFiles,SFiles,CFiles,SysoFiles,Error -- . net/http/httputil net/http/cgi go/build net/rpc net/smtp os/exec unsafe")
 	cmd := exec.Command("go", args...)
 	var failed bytes.Buffer
 	cmd.Stderr = &failed
@@ -77,24 +92,27 @@ func programSource(t *testing.T) *source {
 	}
 }
 
-// waysOut lists everything in a package that could open a connection. plant is
-// more code to put into it, or nothing.
-func (s *source) waysOut(t *testing.T, p goPackage, plant string) (out []string) {
+// waysOut lists everything in a package that could open a connection. changed
+// holds files with other content than on the disk, or new ones.
+func (s *source) waysOut(t *testing.T, p goPackage, changed map[string]string) (out []string) {
 	t.Helper()
 	fset := token.NewFileSet()
 	var files []*ast.File
-	add := func(name string, src any) {
-		f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
+	lines := map[string][]string{}
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(changed)), p.GoFiles...)))) {
+		text, ok := changed[name]
+		if !ok {
+			b, err := os.ReadFile(filepath.Join(p.Dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			text = string(b)
+		}
+		f, err := parser.ParseFile(fset, name, text, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
 		}
-		files = append(files, f)
-	}
-	for _, f := range p.GoFiles {
-		add(filepath.Join(p.Dir, f), nil)
-	}
-	if plant != "" {
-		add("planted.go", plant)
+		files, lines[name] = append(files, f), strings.Split(text, "\n")
 	}
 	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
@@ -103,60 +121,105 @@ func (s *source) waysOut(t *testing.T, p goPackage, plant string) (out []string)
 		}
 		return os.Open(s.export[path])
 	})}
-	path := p.ImportPath
-	if _, err := conf.Check(path, fset, files, info); err != nil {
+	if _, err := conf.Check(p.ImportPath, fset, files, info); err != nil {
 		t.Fatal(err)
 	}
-	drill := func(pos token.Pos) bool {
-		return path == module+"cmd/neverfloor" && filepath.Base(fset.Position(pos).Filename) == "drill.go"
+	program := p.ImportPath == module+"cmd/neverfloor"
+	at := func(pos token.Pos) (file string, line int) {
+		x := fset.Position(pos)
+		return x.Filename, x.Line
 	}
 	say := func(pos token.Pos, what string) {
-		at := fset.Position(pos)
-		out = append(out, fmt.Sprintf("%s:%d: %s", filepath.Base(at.Filename), at.Line, what))
+		file, line := at(pos)
+		out = append(out, fmt.Sprintf("%s:%d: %s", file, line, what))
 	}
+
+	// The drill plays a visitor and may connect, but only inside its plain functions: an
+	// init, a variable or a method could run without anybody calling the drill. And only
+	// the command of that name may start it.
+	type part struct{ from, to token.Pos }
+	var free, start []part
 	for _, f := range files {
-		if drill(f.Pos()) {
-			continue
-		}
+		file, _ := at(f.Pos())
 		for _, i := range f.Imports {
-			name := strings.Trim(i.Path.Value, `"`)
-			if slices.ContainsFunc(noPackage, func(n string) bool { return n == name || strings.HasSuffix(n, "/") && strings.HasPrefix(name, n) }) {
+			if name := strings.Trim(i.Path.Value, `"`); !strings.HasPrefix(name, module) && !slices.Contains(packages, name) {
 				say(i.Pos(), name)
 			}
 		}
-	}
-	for id, o := range info.Uses {
-		if drill(id.Pos()) || o.Pkg() == nil {
-			continue
-		}
-		// The drill is a visitor itself. The rest of the program may only start it, in main.go.
-		if o.Pkg().Path() == path && drill(o.Pos()) && (o.Name() != "drill" || filepath.Base(fset.Position(id.Pos()).Filename) != "main.go") {
-			say(id.Pos(), "the drill")
-		}
-		from, name := o.Pkg().Path(), o.Name()
-		if f, ok := o.(*types.Func); ok && f.Signature().Recv() != nil {
-			// A method counts as its type, which the code need not name.
-			r := types.Unalias(f.Signature().Recv().Type())
-			if ptr, ok := r.(*types.Pointer); ok {
-				r = ptr.Elem()
-			}
-			n, ok := r.(*types.Named)
-			if !ok {
+		for _, d := range f.Decls {
+			d, ok := d.(*ast.FuncDecl)
+			if !program || !ok || d.Recv != nil || d.Name.Name == "init" {
 				continue
 			}
-			name = n.Obj().Name()
-			if from != "net/http" {
-				continue // the types of the others cannot be had without naming them
+			if file == "drill.go" {
+				free = append(free, part{d.Body.Pos(), d.Body.End()})
+			} else if file == "main.go" && d.Name.Name == "main" {
+				ast.Inspect(d, func(n ast.Node) bool {
+					if c, ok := n.(*ast.CaseClause); ok && len(c.List) == 1 && types.ExprString(c.List[0]) == `"drill"` {
+						start = append(start, part{c.Pos(), c.End()})
+					}
+					return true
+				})
 			}
-		} else if o.Parent() != o.Pkg().Scope() {
-			continue // a field or something local
 		}
-		if few, ok := onlyThese[from]; ok && !slices.Contains(strings.Fields(few), name) || slices.Contains(strings.Fields(notThese[from]), name) {
-			say(id.Pos(), from+"."+o.Name())
+	}
+	in := func(parts []part, pos token.Pos) bool {
+		return slices.ContainsFunc(parts, func(p part) bool { return p.from <= pos && pos < p.to })
+	}
+
+	listens := map[string][]int{} // the known lines, and where they stand
+	for id, o := range info.Uses {
+		if in(free, id.Pos()) || o.Pkg() == nil {
+			continue
+		}
+		from, name := o.Pkg().Path(), o.Name()
+		f, isFunc := o.(*types.Func)
+		if program && isFunc && from == p.ImportPath {
+			if file, _ := at(o.Pos()); file == "drill.go" && !(name == "drill" && in(start, id.Pos())) {
+				say(id.Pos(), "the drill")
+			}
+		}
+		_, isConst := o.(*types.Const)
+		few, checked := onlyThese[from]
+		field, isVar := o.(*types.Var)
+		isField := isVar && field.IsField()
+		if checked && !isConst && !isField {
+			known := name
+			if isFunc && f.Signature().Recv() != nil {
+				known = receiver(f) // the code need not name the type
+			}
+			if !slices.Contains(strings.Fields(few), known) || strings.HasPrefix(name, "ListenAndServe") {
+				say(id.Pos(), from+"."+name)
+				continue
+			}
+		}
+		if from == "net" && name == "Listen" || from == "net/http" && (name == "Server" || name == "Addr" && isField) ||
+			program && from == p.ImportPath && name == "server" && isFunc {
+			file, line := at(id.Pos())
+			text := strings.TrimSpace(lines[file][line-1])
+			if !program || file != "main.go" || !slices.Contains(listening, text) {
+				say(id.Pos(), "listens")
+			} else if !slices.Contains(listens[text], line) {
+				if listens[text] = append(listens[text], line); len(listens[text]) > 1 {
+					say(id.Pos(), "listens once more")
+				}
+			}
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// receiver is the name of the type that a method belongs to.
+func receiver(f *types.Func) string {
+	r := types.Unalias(f.Signature().Recv().Type())
+	if p, ok := r.(*types.Pointer); ok {
+		r = types.Unalias(p.Elem())
+	}
+	if n, ok := r.(*types.Named); ok {
+		return n.Obj().Name()
+	}
+	return "a type without a name"
 }
 
 // The decoys answer and never ask. Only the drill, which plays a visitor, opens connections.
@@ -176,7 +239,7 @@ func TestNothingOpensAConnection(t *testing.T) {
 				t.Errorf("%s: %s is not built here, so nobody has looked at it", p.ImportPath, f)
 			}
 		}
-		for _, w := range s.waysOut(t, p, "") {
+		for _, w := range s.waysOut(t, p, nil) {
 			t.Errorf("%s: %s", p.ImportPath, w)
 		}
 	}
@@ -186,7 +249,7 @@ func TestNothingOpensAConnection(t *testing.T) {
 	t.Logf("%d packages for %s/%s", len(s.own), runtime.GOOS, runtime.GOARCH)
 }
 
-// The same look finds a call that somebody hides in a decoy.
+// The same look finds a way out that somebody hides in the program.
 func TestPlantedConnectionIsNoticed(t *testing.T) {
 	s := programSource(t)
 	find := func(path string) goPackage {
@@ -195,6 +258,13 @@ func TestPlantedConnectionIsNoticed(t *testing.T) {
 			t.Fatal("no package ", path)
 		}
 		return s.own[i]
+	}
+	check := func(p goPackage, what, file, text, want string) {
+		t.Helper()
+		got := s.waysOut(t, p, map[string]string{file: text})
+		if !slices.ContainsFunc(got, func(g string) bool { return strings.HasPrefix(g, file+":") && strings.HasSuffix(g, ": "+want) }) {
+			t.Errorf("%s: not noticed as %s, only %v", what, want, got)
+		}
 	}
 	decoy, program := find("internal/gateway"), find("cmd/neverfloor")
 	for _, c := range []struct{ imports, code, want string }{
@@ -207,6 +277,10 @@ func TestPlantedConnectionIsNoticed(t *testing.T) {
 		{`"net"`, `_, _ = net.DefaultResolver.LookupHost(nil, "a")`, "net.DefaultResolver"},
 		{`"net"`, `_, _ = net.ResolveTCPAddr("tcp", "a:1")`, "net.ResolveTCPAddr"},
 		{`"net"`, `_, _ = net.ListenPacket("udp", ":0")`, "net.ListenPacket"},
+		{`"net"`, `_, _ = net.Listen("tcp", "a.example:0")`, "listens"},
+		{`"net/http"`, `_ = http.ListenAndServe("a.example:0", nil)`, "net/http.ListenAndServe"},
+		{`"net/http"`, `_ = (&http.Server{}).ListenAndServe()`, "net/http.ListenAndServe"},
+		{`"net/http"`, `_ = http.Server{Addr: "a.example:0"}`, "listens"},
 		{`"net/http"`, `_, _ = http.Get("")`, "net/http.Get"},
 		{`"net/http"`, `_, _ = http.Post("", "", nil)`, "net/http.Post"},
 		{`"net/http"`, `_, _ = http.Head("")`, "net/http.Head"},
@@ -216,6 +290,8 @@ func TestPlantedConnectionIsNoticed(t *testing.T) {
 		{`"crypto/tls"`, `_, _ = tls.Dial("tcp", "", nil)`, "crypto/tls.Dial"},
 		{`"crypto/tls"`, `_ = tls.Client(nil, nil)`, "crypto/tls.Client"},
 		{`"net/http/httputil"`, `_ = httputil.ReverseProxy{}`, "net/http/httputil"},
+		{`"net/http/cgi"`, `_ = cgi.Handler{Path: "curl"}`, "net/http/cgi"},
+		{`"go/build"`, `_, _ = build.Import("a.example/b", "", 0)`, "go/build"},
 		{`"net/rpc"`, `_, _ = rpc.Dial("tcp", "")`, "net/rpc"},
 		{`"net/smtp"`, `_, _ = smtp.Dial("")`, "net/smtp"},
 		{`"os/exec"`, `_ = exec.Command("curl")`, "os/exec"},
@@ -224,15 +300,45 @@ func TestPlantedConnectionIsNoticed(t *testing.T) {
 		{`"syscall"`, `_, _, _ = syscall.RawSyscall(41, 2, 1, 0)`, "syscall.RawSyscall"},
 		{`_ "unsafe"`, ``, "unsafe"},
 	} {
-		got := s.waysOut(t, decoy, "package gateway\nimport "+c.imports+"\nfunc planted() {\n"+c.code+"\n}\n")
-		if !slices.ContainsFunc(got, func(g string) bool { return strings.HasPrefix(g, "planted.go:") && strings.HasSuffix(g, ": "+c.want) }) {
-			t.Errorf("%s: not noticed, only %v", c.code, got)
+		check(decoy, c.code, "planted.go", "package gateway\nimport "+c.imports+"\nfunc planted() {\n"+c.code+"\n}\n", c.want)
+	}
+
+	read := func(file string) string {
+		b, err := os.ReadFile(filepath.Join(program.Dir, file))
+		if err != nil {
+			t.Fatal(err)
 		}
+		return string(b)
 	}
-	if got := s.waysOut(t, program, "package main\nfunc planted() { _ = drill(nil, nil) }\n"); !slices.Equal(got, []string{"planted.go:2: the drill"}) {
-		t.Errorf("a second call of the drill: %v", got)
+	const get = `_, _ = http.Get("")`
+	for _, c := range []struct{ code, want string }{
+		{"func init() { " + get + " }", "net/http.Get"},
+		{`var planted, _ = http.Get("")`, "net/http.Get"},
+		{"var planted = func() int { " + get + "; return 0 }()", "net/http.Get"},
+		{"var planted = drill(nil, nil)", "the drill"},
+		{"type planted struct{}\nfunc (planted) String() string { " + get + "; return \"\" }", "net/http.Get"},
+	} {
+		check(program, "drill.go with "+c.code, "drill.go", read("drill.go")+"\n"+c.code+"\n", c.want)
 	}
-	if got := s.waysOut(t, decoy, "package gateway\nimport \"net/http\"\nfunc planted(w http.ResponseWriter) { http.Error(w, \"\", http.StatusTeapot) }\n"); got != nil {
+	const before = "\tservers := []*http.Server{\n"
+	for _, c := range []struct{ code, want string }{
+		{"go drill(nil, nil)", "the drill"},
+		{"_ = drill", "the drill"},
+		{`_, _ = net.Listen("tcp", "a.example:0")`, "listens"},
+		{"_ = server(\"a.example:0\", nil, aiCert.Server)", "listens"},
+		{`kubeServer.Addr = "a.example:0"`, "listens"},
+		{"_ = kubeServer.ListenAndServe()", "net/http.ListenAndServe"},
+		{"{\nown := kubeServer\nownListener, err := net.Listen(\"tcp\", own.Addr)\n_, _ = ownListener, err\n}", "listens once more"},
+	} {
+		text := strings.Replace(read("main.go"), before, c.code+"\n"+before, 1)
+		if text == read("main.go") {
+			t.Fatal("main.go has changed: no place to plant")
+		}
+		check(program, "run with "+c.code, "main.go", text, c.want)
+	}
+
+	// What is ordinary does not count.
+	if got := s.waysOut(t, decoy, map[string]string{"planted.go": "package gateway\nimport \"net/http\"\nfunc planted(w http.ResponseWriter) { http.Error(w, \"\", http.StatusTeapot) }\n"}); got != nil {
 		t.Errorf("an ordinary answer counts as a way out: %v", got)
 	}
 }

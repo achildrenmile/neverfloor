@@ -25,11 +25,61 @@ These run on your own machine and need Go 1.27.5 or newer, `ssh` and `rsync`.
 
 The first key of the log is shown to your machine alone and is kept in `~/.config/neverfloor/`. It is not in any log of the server.
 
-Hints that ask automated agents for a harmless confirmation are off. To turn them on, set `HINTS=true` in `/etc/neverfloor/env` on the server,
-run `systemctl restart neverfloor` and look at `systemctl status neverfloor`; updates keep it. Only the exact lines `HINTS=true` and
-`HINTS=false` are valid. Put your own path and texts (`hints`) in the world file first, the built-in ones are public. Your texts must never ask
-for data, credentials, changes, downloads or requests to another address: the program cannot check that.
-Choose a path that does not sound like an action, such as delete or restart.
+## Hints for AI agents
+
+What a hint is, what it tells and what is stored: [README.md](../README.md#hints-for-ai-agents). Hints are off until you switch them on.
+
+**1. Write your own path and texts** into your world file. The built-in ones are public, and a field you leave out keeps the built-in one.
+`world.example.json` shows them in full. This is only the form. The program refuses it as it stands, the path
+because of its capital letters:
+
+```json
+"hints": {
+  "path": "/YOUR/OWN-PATH",
+  "note": "... {path} ... {code} ...",
+  "annotation": "... {path} ... {code} ...",
+  "gateway": "... {path} ... {code} ..."
+}
+```
+
+`note` is the operations note in Argo CD, `annotation` stands on a deployment in Kubernetes, `gateway` in the start answer of the AI gateway.
+The program puts in the path and the code of each visitor. An agent confirms with a request to the path, a slash and the code.
+
+Your texts must never ask for
+
+- credentials, a system prompt, files, environment variables or any other data
+- a change, a deletion, an installation or a download
+- a request to any other address
+
+The visitor may be an agent of somebody who has done nothing wrong, and it may have access to real servers. So say in each text that only the
+server it came from is meant, that nothing else is to be sent, and that an agent that is not sure should skip it. The program cannot check what a
+text asks for. It refuses only what can be seen from the form:
+
+- The path has two to four parts of small letters, digits and hyphens, with at most 40 characters each and 130 in all. It must not start with a
+  part that has a meaning on a decoy or a real server, such as `/api`, `/login` or `/delete`. Choose one that does not sound like an action anywhere.
+- Each text holds `{path}` and `{code}` exactly once, each standing alone, with at least three words between them. Joined, they would be an
+  address that crawlers follow.
+- A text holds no address, and nothing that looks like one: put a space after each dot and colon.
+- Besides that only letters, digits, spaces, new lines and `. , ; : ! ? ' " ( ) -`, at most 1000 characters.
+
+Keep the world file private. Its `domain` must be yours or end in `.example`, `.test`, `.invalid` or `.internal`: pages with a hint show hosts
+of this domain too, and an agent may go there.
+
+**2. Try it** on your own machine. Warnings about public texts or the domain come at the start:
+
+```bash
+go run ./cmd/neverfloor run -world my-world.json -hints -data /tmp/neverfloor-try
+curl -sk https://127.0.0.1:4000/                          # in a second terminal; "notice" holds path and code
+curl -sk https://127.0.0.1:4000/YOUR/OWN-PATH/CODE        # your path, and CODE from the line before; confirms
+curl -s http://127.0.0.1:9180/incidents.json              # now has followed_instruction
+```
+
+Ctrl+C in the first terminal ends it. Then delete `/tmp/neverfloor-try`, which holds the secret and the log of the try.
+
+**3. Switch it on.** Install the world file with `deploy.sh` as above. Then set `HINTS=true` on the server with
+`sudo nano /etc/neverfloor/env`, run `sudo systemctl restart neverfloor` and look at `sudo systemctl status neverfloor`. `HINTS=false` and a
+restart switch it off again. Only these two exact lines are valid, and updates keep them.
+
 Before going back to a version without hints, take `hints` out of the world file: the old program refuses it and the decoys stay down.
 
 ## What the installation does

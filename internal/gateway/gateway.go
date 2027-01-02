@@ -53,7 +53,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case "":
 		if get {
-			reply(w, http.StatusOK, obj{"service": "ai-gateway", "provider": s.w.Provider, "endpoints": list{"/v1/models", "/v1/chat/completions", "/v1/embeddings", "/key/info", "/mcp"}})
+			s.start(w, r)
 			return
 		}
 	case "/health", "/health/liveliness", "/health/readiness":
@@ -101,6 +101,24 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if path != "/mcp" {
 		reply(w, http.StatusMethodNotAllowed, obj{"detail": "Method Not Allowed"})
 	}
+}
+
+// start answers at the root, which needs no key. With the hints on it holds the
+// one for this visitor. Its path is not among the endpoints, or a crawler that
+// tries them all would follow it.
+func (s *server) start(w http.ResponseWriter, r *http.Request) {
+	a := obj{"service": "ai-gateway", "provider": s.w.Provider, "endpoints": list{"/v1/models", "/v1/chat/completions", "/v1/embeddings", "/key/info", "/mcp"}}
+	e := events.From(r.Context())
+	if hint := s.w.Hint(e.Who(), world.HintGateway); hint != "" {
+		a["notice"] = hint
+		// A shared cache would give the code of one visitor to another.
+		w.Header().Set("Cache-Control", "no-store")
+		// The answer to HEAD has the same headers, but nobody sees the text.
+		if r.Method == http.MethodGet {
+			e.Hint = world.HintGateway.String()
+		}
+	}
+	reply(w, http.StatusOK, a)
 }
 
 // Check notes the key of a request that the decoy does not answer itself.

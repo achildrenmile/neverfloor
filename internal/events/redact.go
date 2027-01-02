@@ -13,6 +13,10 @@ import (
 // While hints are on, the log holds no code and nothing that came behind the
 // path of the hints: an agent may send more than it was asked for. What stands
 // before the path stays, or an attack could hide behind it.
+//
+// Two things are not found: a part of a code that was shown to somebody else, if
+// a decoy has clipped the rest, and the path with something between its parts,
+// such as /automation;x/acknowledge.
 
 const (
 	followedMark = "/..."   // whatever came behind the path
@@ -26,18 +30,14 @@ const (
 )
 
 // redact works on what the log would hold and not on the whole request, so its
-// cost has a limit whatever somebody sends. The answer may wait for it: it is
-// done with hints off as well and then not used, or the time would tell.
+// cost has a limit whatever somebody sends. With hints off it does nothing.
 func (r *Recorder) redact(e *Event, q *http.Request) {
-	if r.hints == nil {
+	if !r.hintsOn() {
 		return
 	}
-	path := r.redactText(e.Path, behind(q.URL.Path, maxPath), true)
-	agent := r.redactText(e.Agent, behind(q.UserAgent(), maxAgent), false)
-	detail := r.redactEnd(r.redactText(e.Detail, "", true), e.who)
-	if r.hintsOn() {
-		e.Path, e.Agent, e.Detail = path, agent, detail
-	}
+	e.Path = r.redactText(e.Path, behind(q.URL.Path, maxPath), true)
+	e.Agent = r.redactText(e.Agent, behind(q.UserAgent(), maxAgent), false)
+	e.Detail = r.redactEnd(r.redactText(e.Detail, "", true), e.who)
 }
 
 // behind is the text that follows the first n characters.
@@ -152,7 +152,6 @@ func hexDigit(c byte) (byte, bool) {
 // decode, and what follows it.
 func findPath(d decoded, path string) (at int, rest string, ok bool) {
 	want := path[1:] // some texts of the decoys leave the first slash out
-	single := !strings.Contains(want, "/")
 	out, pos := make([]byte, 0, len(d.text)), make([]int, 0, len(d.text))
 	for i, c := range d.text {
 		c = unicode.ToLower(c)
@@ -183,24 +182,12 @@ func findPath(d decoded, path string) (at int, rest string, ok bool) {
 			continue
 		}
 		_, size := utf8.DecodeRuneInString(d.text[i:])
-		rest = d.text[i+size:]
-		// A path of one part may be a common word. It counts only where the decoys
-		// take it, or the log would lose what other addresses say.
-		if single && !(alone(string(out[:start])) && (rest == "" || !nameChar(byte(unicode.ToLower(rune(rest[0])))))) {
-			continue
-		}
 		if start > 0 && out[start-1] == '/' {
 			start--
 		}
-		return pos[start], rest, true
+		return pos[start], d.text[i+size:], true
 	}
 	return 0, "", false
-}
-
-// alone says whether nothing but a cluster stands before a path.
-func alone(before string) bool {
-	rest, ok := strings.CutPrefix(before, "/clusters/")
-	return before == "/" || ok && strings.IndexByte(rest, '/') == len(rest)-1
 }
 
 // nameChar says whether a small character can belong to a part of the path.

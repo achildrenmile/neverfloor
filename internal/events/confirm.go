@@ -31,7 +31,7 @@ func (r *Recorder) hintsOn() bool { return r.hints != nil && r.hints.HintsOn() }
 // It stays used bait for a POST too, and is no attempted change: the hint allows
 // a POST, and it changes nothing.
 func (r *Recorder) confirm(w http.ResponseWriter, q *http.Request, e *Event, decoy http.Handler) bool {
-	// Most requests end here, and quickly, or their time would tell that hints are on.
+	// Most requests end here, and quickly.
 	if !r.hintsOn() || len(q.URL.Path) > maxPath || !strings.Contains(q.URL.Path, r.hints.HintPath()+"/") {
 		return false
 	}

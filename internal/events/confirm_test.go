@@ -312,22 +312,6 @@ func TestCodesAnywhere(t *testing.T) {
 	b.absent(code[:16])
 }
 
-// A path of one part may be a word that other addresses hold as well.
-func TestPathOfOnePart(t *testing.T) {
-	b := start(t, true)
-	b.w.Hints.Path = "/log"
-	c := "/clusters/" + b.w.Clusters()[0].ID
-	for p, want := range map[string]string{
-		"/log/S3CRET": "/log/...", c + "/log/S3CRET": c + "/log/...", "//LOG%2fS3CRET": "/log/...", "/log": "/log",
-		"/login": "/login", c + "/api/v1/namespaces/shop/pods/web-1/log": c + "/api/v1/namespaces/shop/pods/web-1/log",
-	} {
-		if b.send("kubernetes", "GET", p, ""); b.last.Path != want {
-			t.Errorf("%s: the log says %s", p, b.last.Path)
-		}
-	}
-	b.absent("S3CRET")
-}
-
 func BenchmarkHints(b *testing.B) {
 	for name, path := range map[string]string{"short": "/api/v1/session", "slashes": strings.Repeat("/", 26<<10), "letters": "/" + strings.Repeat("0", 26<<10)} {
 		for _, hints := range []bool{false, true} {

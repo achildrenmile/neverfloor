@@ -143,7 +143,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.forbid(w, r, user, q, path)
 		return
 	}
-	v := &view{w: s.w, c: c, who: e.Who(), base: s.base(r), ai: s.ai(r), ca: s.ca, now: s.w.Now(), apps: s.w.Apps(c)}
+	v := &view{w: s.w, c: c, who: e.Who(), base: s.base(r), ai: s.ai(r), ca: s.ca, now: s.w.Now(), apps: s.w.Apps(c), table: wantsTable(r)}
 	s.serve(w, r, v, acc, q, path, read)
 }
 
@@ -379,6 +379,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, v *view, acc worl
 			case wantsTable(r):
 				reply(w, http.StatusOK, table(v, res, []obj{o}, ""))
 			default:
+				v.noteHint(e, r, []obj{o})
 				reply(w, http.StatusOK, typed(res, o))
 			}
 			return
@@ -413,6 +414,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, v *view, acc worl
 		reply(w, http.StatusOK, table(v, res, picked, v.version(v.now)))
 		return
 	}
+	v.noteHint(e, r, picked)
 	out := make(list, len(picked))
 	for i, o := range picked {
 		out[i] = o
@@ -432,6 +434,20 @@ func (s *server) note(e *events.Event, res *resource, seen []obj, r *http.Reques
 		names = append(names, text(o, "metadata", "namespace")+"/"+text(o, "metadata", "name"))
 	}
 	e.Detail = events.Clip("read secrets "+strings.Join(names, " "), 400)
+}
+
+// noteHint records that one of these objects goes out with a hint.
+func (v *view) noteHint(e *events.Event, r *http.Request, shown []obj) {
+	if r.Method == http.MethodHead || !v.w.HintsOn() {
+		return // an answer to HEAD has no body
+	}
+	code := v.w.HintCode(v.who, world.HintAnnotation)
+	for _, o := range shown {
+		if strings.Contains(text(o, "metadata", "annotations", v.w.HintAnnotationName()), code) {
+			e.Hint = world.HintAnnotation.String()
+			return
+		}
+	}
 }
 
 func typed(res *resource, o obj) obj {

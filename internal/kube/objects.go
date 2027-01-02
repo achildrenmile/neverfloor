@@ -23,6 +23,8 @@ type view struct {
 	ca   []byte
 	now  time.Time
 	apps []world.App
+
+	table bool // the answer is a table
 }
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
@@ -114,6 +116,7 @@ type workload struct {
 	labels                   obj
 	stuck, late              bool
 	sets                     []world.Set
+	note                     string // a hint, as an annotation on the deployment
 }
 
 func (v *view) workloads() (out []workload) {
@@ -121,7 +124,8 @@ func (v *view) workloads() (out []workload) {
 	for _, a := range v.apps {
 		w := workload{name: a.Name, ns: a.Namespace, image: a.Image, account: "default", port: a.Port, replicas: a.Replicas, stuck: a.Stuck, late: a.Late(v.now), sets: a.Sets(),
 			created: a.Created, deployed: a.Deployed, rollout: a.Rollout,
-			labels: obj{"app.kubernetes.io/name": a.Name, "app.kubernetes.io/instance": v.c.ID + "-" + a.Name}}
+			labels: obj{"app.kubernetes.io/name": a.Name, "app.kubernetes.io/instance": v.c.ID + "-" + a.Name},
+			note:   v.w.AppHint(v.who, v.c, a, world.HintAnnotation)}
 		if a.Custom {
 			w.account = "deployer"
 			for _, s := range v.w.Settings(v.c, a) {
@@ -193,7 +197,11 @@ func (v *view) deployments() (out []obj) {
 	for _, w := range v.workloads() {
 		m := v.meta("deployment", w.ns, w.name, w.created, w.labels)
 		m["generation"] = w.rollout + 1
-		m["annotations"] = obj{"deployment.kubernetes.io/revision": strconv.Itoa(w.rollout + 1)}
+		notes := obj{"deployment.kubernetes.io/revision": strconv.Itoa(w.rollout + 1)}
+		if w.note != "" && !v.table { // kubectl does not print the annotations that come with a table
+			notes[v.w.HintAnnotationName()] = w.note
+		}
+		m["annotations"] = notes
 		cond := func(typ, reason, msg string) obj {
 			return obj{"type": typ, "status": "True", "reason": reason, "message": msg,
 				"lastTransitionTime": stamp(w.created), "lastUpdateTime": stamp(w.deployed)}

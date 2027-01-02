@@ -10,16 +10,22 @@ import (
 	"github.com/achildrenmile/neverfloor/internal/world"
 )
 
-// While hints are on, the log holds no code and nothing that came behind the
-// path of the hints: an agent may send more than it was asked for. What stands
-// before the path stays, or an attack could hide behind it.
+// While hints are on, the log holds no code, and the address ends at the path of
+// the hints: an agent may send more than it was asked for. What stands before
+// the path stays, or an attack could hide behind it. For the same reason the
+// detail, which joins several values, loses only the codes.
 //
-// Two things are not found: a part of a code that was shown to somebody else, if
-// a decoy has clipped the rest, and the path with something between its parts,
-// such as /automation;x/acknowledge.
+// Not found are:
+//   - a part of a code, if a decoy has clipped the rest, unless it is one of the
+//     visitor's own at the end of the detail
+//   - the path with something between its parts, such as /automation;x/acknowledge
+//   - the path right behind a letter, digit or hyphen, such as /x-automation/acknowledge
+//
+// If the path stands in the name of an object that a request to Argo CD or
+// Kubernetes is about, the detail keeps that whole name, as for any other request.
 
 const (
-	followedMark = "/..."   // whatever came behind the path
+	followedMark = "/..."   // whatever came behind the path or vanished in it
 	codeMark     = "[code]" // a code, wherever it stood
 	codeLen      = 26
 	partCode     = 8 // from this length on, a code cut off at the end counts as one
@@ -37,7 +43,7 @@ func (r *Recorder) redact(e *Event, q *http.Request) {
 	}
 	e.Path = r.redactText(e.Path, behind(q.URL.Path, maxPath), true)
 	e.Agent = r.redactText(e.Agent, behind(q.UserAgent(), maxAgent), false)
-	e.Detail = r.redactEnd(r.redactText(e.Detail, "", true), e.who)
+	e.Detail = r.redactEnd(r.redactText(e.Detail, "", false), e.who)
 }
 
 // behind is the text that follows the first n characters.
@@ -54,8 +60,8 @@ func (r *Recorder) redactText(text, more string, path bool) string {
 	all := decode(text + more)
 	end, tail := len(text), ""
 	if path {
-		if at, rest, ok := findPath(all, r.hints.HintPath()); ok && at < end {
-			end, tail = at, r.hints.HintPath()
+		if at, found, rest, ok := findPath(all, r.hints.HintPath()); ok && at < end {
+			end, tail = at, found
 			if strings.Trim(rest, `/\`) != "" {
 				tail += followedMark
 			}
@@ -149,9 +155,11 @@ func hexDigit(c byte) (byte, bool) {
 
 // findPath looks for a path at any depth, also if it is left again with "..", and
 // with any text behind it. It says where the path began in the text before
-// decode, and what follows it.
-func findPath(d decoded, path string) (at int, rest string, ok bool) {
-	want := path[1:] // some texts of the decoys leave the first slash out
+// decode, and what follows it. found is the path, with a mark where ".." has
+// taken something away between its parts.
+func findPath(d decoded, path string) (at int, found, rest string, ok bool) {
+	want := path[1:] // something like a space may stand in place of the first slash
+	gap := -1        // where ".." last took something away
 	out, pos := make([]byte, 0, len(d.text)), make([]int, 0, len(d.text))
 	for i, c := range d.text {
 		c = unicode.ToLower(c)
@@ -170,6 +178,7 @@ func findPath(d decoded, path string) (at int, rest string, ok bool) {
 				if last == ".." {
 					out = out[:max(0, bytes.LastIndexByte(out[:slash], '/'))]
 					pos = pos[:len(out)]
+					gap = len(out)
 				}
 			}
 			c = '/'
@@ -181,13 +190,17 @@ func findPath(d decoded, path string) (at int, rest string, ok bool) {
 		if start < 0 || string(out[start:]) != want || start > 0 && nameChar(out[start-1]) {
 			continue
 		}
+		found = path
+		if n := gap - start + 1; n > 0 { // path has one character more than want
+			found = path[:n] + followedMark + path[n:]
+		}
 		_, size := utf8.DecodeRuneInString(d.text[i:])
 		if start > 0 && out[start-1] == '/' {
 			start--
 		}
-		return pos[start], d.text[i+size:], true
+		return pos[start], found, d.text[i+size:], true
 	}
-	return 0, "", false
+	return 0, "", "", false
 }
 
 // nameChar says whether a small character can belong to a part of the path.

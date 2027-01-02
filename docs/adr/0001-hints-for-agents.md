@@ -74,3 +74,13 @@ These limits hold for every hint:
 - A code from another address shows that the code was passed on, not that both visitors are the same person.
 - If the log does not have the showing, the time between showing and following is unknown.
 - Whether agents follow such a hint at all is not known yet.
+
+## Changes since
+
+2027-01-02, from building it:
+
+- **The name of an object stays whole in the detail of the log**, even if the path stands in it and something follows. Only valid
+  codes are taken out. The detail joins several values, and cutting it at the path could hide an attack (#5).
+- **One slash behind the code and capital letters in the code are accepted** (#5).
+- **The name of the annotation has no domain in front**, because that would look like an address to send the confirmation to (#6).
+- **The path has at most 130 characters**, or `kubectl describe` would cut it (#6).

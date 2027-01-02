@@ -43,15 +43,14 @@ const (
 )
 
 // Following is a hint that was followed: the code of one place came back. The
-// same code again only counts up.
+// same code from the same visitor only counts up.
 type Following struct {
+	Visitor string    `json:"visitor"` // who used the code
 	Place   string    `json:"place"`
 	Time    time.Time `json:"time"`              // of the first time
 	Seconds *int64    `json:"seconds,omitempty"` // since the hint was first shown, if that is known
-	ShownTo string    `json:"shownTo,omitempty"` // the code was shown to this address and used by another
+	ShownTo string    `json:"shownTo,omitempty"` // the code was shown to this address, not to the visitor
 	Count   int       `json:"count"`
-
-	owner string // the visitor the code belongs to
 }
 
 // Step is a row of like events.
@@ -84,7 +83,8 @@ type Incident struct {
 	Steps    []Step    `json:"steps"`
 	Skipped  int       `json:"skipped,omitempty"` // events that found no room in the steps
 
-	Followed []Following `json:"followed_instruction,omitempty"`
+	Followed     []Following `json:"followed_instruction,omitempty"`
+	FollowedMore int         `json:"followed_more,omitempty"` // requests with a code that found no room in the list
 
 	served int // answers that held bait
 	known  bool
@@ -104,18 +104,34 @@ func (i *Incident) show(s showing, at time.Time) {
 // follow notes that a hint was followed.
 func (i *Incident) follow(f Following) {
 	for k := range i.Followed {
-		if o := &i.Followed[k]; o.Place == f.Place && o.owner == f.owner {
+		if o := &i.Followed[k]; o.Visitor == f.Visitor && o.Place == f.Place && o.ShownTo == f.ShownTo {
 			o.Count += f.Count
-			o.ShownTo = cmp.Or(o.ShownTo, f.ShownTo)
 			if f.Time.Before(o.Time) {
 				o.Time, o.Seconds = f.Time, f.Seconds
 			}
 			return
 		}
 	}
-	if len(i.Followed) < maxList {
-		i.Followed = append(i.Followed, f)
+	if len(i.Followed) >= maxList {
+		// A visitor's own code says more than those of others: the last of them goes.
+		k := len(i.Followed) - 1
+		for k >= 0 && i.Followed[k].ShownTo == "" {
+			k--
+		}
+		if f.ShownTo != "" || k < 0 {
+			i.FollowedMore += f.Count
+			return
+		}
+		i.FollowedMore += i.Followed[k].Count
+		i.Followed = slices.Delete(i.Followed, k, k+1)
 	}
+	i.Followed = append(i.Followed, f)
+}
+
+// OnlyCodesOfOthers says that codes came back, but none from the address it was
+// shown to. Then nobody here has to have read a hint: a prepared link is enough.
+func (i *Incident) OnlyCodesOfOthers() bool {
+	return len(i.Followed) > 0 && !slices.ContainsFunc(i.Followed, func(f Following) bool { return f.ShownTo == "" })
 }
 
 func add(list *[]string, s string) { addUpTo(list, s, maxList) }
@@ -191,7 +207,7 @@ func (i *Incident) step(e *events.Event) {
 		detail = events.Clip(detail, 120)
 	}
 	like := func(s Step) bool {
-		return s.Visitor == e.Visitor && s.Decoy == e.Decoy && s.Action == e.Action && s.Cluster == e.Cluster && s.Followed == e.Followed
+		return s.Visitor == e.Visitor && s.Decoy == e.Decoy && s.Action == e.Action && s.Followed == e.Followed
 	}
 	more := func(s *Step) {
 		s.To = e.Time
@@ -199,7 +215,7 @@ func (i *Incident) step(e *events.Event) {
 		addUpTo(&s.Details, detail, 8)
 	}
 	if n := len(i.Steps); n > 0 {
-		if s := &i.Steps[n-1]; like(*s) && e.Time.Sub(s.To) < 10*time.Minute {
+		if s := &i.Steps[n-1]; like(*s) && s.Cluster == e.Cluster && e.Time.Sub(s.To) < 10*time.Minute {
 			more(s)
 			return
 		}
@@ -209,9 +225,12 @@ func (i *Incident) step(e *events.Event) {
 			i.Skipped++
 			return
 		}
-		// A hint that was followed always shows, but the same one does not
-		// take more and more room.
+		// A hint that was followed always shows, but the same one takes no
+		// more room, also not with another cluster each time.
 		if k := slices.IndexFunc(i.Steps, like); k >= 0 {
+			if i.Steps[k].Cluster != e.Cluster {
+				i.Steps[k].Cluster = "" // it was more than one
+			}
 			more(&i.Steps[k])
 			return
 		}
@@ -370,9 +389,10 @@ func (t *Tracker) take(e *events.Event) (up *Incident, before Level) {
 // belong to another visitor. That is noted, but it does not merge the two
 // incidents, or anybody could join strangers by passing a code around.
 func (t *Tracker) following(e *events.Event) Following {
-	f := Following{Place: e.Followed, Time: e.Time, ShownTo: e.HintFrom, Count: 1, owner: cmp.Or(e.HintFrom, e.Visitor)}
-	if o := t.open[f.owner]; o != nil && e.Time.Sub(o.Last) <= pause {
-		if at, ok := o.shown[showing{f.owner, f.Place}]; ok && !at.After(e.Time) {
+	f := Following{Visitor: e.Visitor, Place: e.Followed, Time: e.Time, ShownTo: e.HintFrom, Count: 1}
+	owner := cmp.Or(e.HintFrom, e.Visitor)
+	if o := t.open[owner]; o != nil && e.Time.Sub(o.Last) <= pause {
+		if at, ok := o.shown[showing{owner, f.Place}]; ok && !at.After(e.Time) {
 			s := int64(e.Time.Sub(at) / time.Second)
 			f.Seconds = &s
 		}
@@ -416,6 +436,7 @@ func (t *Tracker) merge(a, b *Incident) *Incident {
 	for _, f := range b.Followed {
 		a.follow(f)
 	}
+	a.FollowedMore += b.FollowedMore
 	slices.SortStableFunc(a.Followed, func(x, y Following) int { return x.Time.Compare(y.Time) })
 	a.Requests, a.Logins, a.served, a.Skipped = a.Requests+b.Requests, a.Logins+b.Logins, a.served+b.served, a.Skipped+b.Skipped
 	a.Level = max(a.Level, b.Level)

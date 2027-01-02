@@ -147,10 +147,11 @@ func TestMergeKeepsHints(t *testing.T) {
 	if len(l) != 1 {
 		t.Fatalf("%+v", l)
 	}
-	// The code of a came back twice, first from b.
+	// The code of a came back from b first, then from a itself.
 	f := l[0].Followed
-	if len(f) != 2 || f[0].Place != note || f[0].Count != 2 || f[0].ShownTo != a || !f[0].Time.Equal(at(2)) || seconds(f[0]) != "2" ||
-		f[1].Place != gateway || seconds(f[1]) != "4" || f[1].ShownTo != "" {
+	if len(f) != 3 || f[0].Visitor != b || f[0].Place != note || f[0].ShownTo != a || seconds(f[0]) != "2" ||
+		f[1].Visitor != a || f[1].Place != note || f[1].ShownTo != "" || seconds(f[1]) != "3" ||
+		f[2].Visitor != b || f[2].Place != gateway || f[2].ShownTo != "" || seconds(f[2]) != "4" {
 		t.Errorf("%+v", f)
 	}
 }
@@ -324,10 +325,70 @@ func TestJSONFields(t *testing.T) {
 	m = fields(ev{Hint: note}, ev{Followed: note}, ev{Followed: note, HintFrom: "192.0.2.9"})
 	list, _ := m["followed_instruction"].([]any)
 	want := []any{
-		map[string]any{"place": note, "time": "2026-12-01T12:00:01Z", "seconds": 1.0, "count": 1.0},
-		map[string]any{"place": note, "time": "2026-12-01T12:00:02Z", "shownTo": "192.0.2.9", "count": 1.0},
+		map[string]any{"visitor": "192.0.2.1", "place": note, "time": "2026-12-01T12:00:01Z", "seconds": 1.0, "count": 1.0},
+		map[string]any{"visitor": "192.0.2.1", "place": note, "time": "2026-12-01T12:00:02Z", "shownTo": "192.0.2.9", "count": 1.0},
 	}
 	if !reflect.DeepEqual(list, want) || m["level"] != 2.0 || len(m) != 9 {
 		t.Errorf("%v", m)
+	}
+}
+
+func TestFollowedClustersPushNothingOut(t *testing.T) {
+	tr := NewTracker(nil, nil)
+	feed(tr, ev{Action: events.BaitServed}, ev{Action: events.Login})
+	for n := range 38 {
+		feed(tr, ev{Cluster: fmt.Sprint("c", n), Time: at(2 + n)})
+	}
+	for n := range 170 {
+		feed(tr, ev{Followed: note, Cluster: fmt.Sprint("x", n), Time: at(50 + n)})
+	}
+	i := tr.All()[0]
+	if len(i.Steps) != maxLight+1 || i.Steps[0].Action != events.BaitServed || i.Steps[1].Action != events.Login || i.Skipped != 0 {
+		t.Fatalf("%d steps, %d skipped", len(i.Steps), i.Skipped)
+	}
+	if s := i.Steps[maxLight]; s.Count != 170 || s.Cluster != "" {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestOwnCodeFindsRoom(t *testing.T) {
+	tr := NewTracker(nil, nil)
+	for n := range maxList + 10 {
+		feed(tr, ev{Followed: note, HintFrom: fmt.Sprint("v", n), Time: at(n)})
+	}
+	if i := tr.All()[0]; len(i.Followed) != maxList || i.FollowedMore != 10 || !i.OnlyCodesOfOthers() {
+		t.Errorf("%d entries, %d more", len(i.Followed), i.FollowedMore)
+	}
+	feed(tr, ev{Followed: note, Time: at(100)}, ev{Followed: note, Time: at(101)}, ev{Followed: gateway, Time: at(102)})
+	i := tr.All()[0]
+	if f := i.Followed; len(f) != maxList || i.FollowedMore != 12 || f[maxList-2].ShownTo != "" || f[maxList-2].Count != 2 || f[maxList-1].Place != gateway || i.OnlyCodesOfOthers() {
+		t.Errorf("%d entries, %d more: %+v", len(f), i.FollowedMore, f[maxList-2:])
+	}
+	// Only own codes, of many addresses that share a token: still limited, and all are counted.
+	tr = NewTracker(nil, nil)
+	for n := range maxList + 5 {
+		v := fmt.Sprint("v", n)
+		feed(tr, ev{Visitor: v, Followed: note, Time: at(n)}, ev{Visitor: v, Action: events.BaitUsed, Bait: true, GivenTo: "v0", Time: at(n)})
+	}
+	if l := tr.All(); len(l) != 1 || len(l[0].Followed) != maxList || l[0].FollowedMore != 5 {
+		t.Errorf("%d incidents, %d entries, %d more", len(l), len(l[0].Followed), l[0].FollowedMore)
+	}
+}
+
+func TestCodeOfAnotherBlamesNobody(t *testing.T) {
+	tr := NewTracker(nil, nil)
+	feed(tr, ev{Decoy: "argocd", Followed: note, HintFrom: "192.0.2.9"})
+	i := tr.All()[0]
+	if s, want := i.Summary(), "192.0.2.1 looked at Argo CD and used a code that was shown to another address. An ordinary program can do that by opening a prepared link."; s != want {
+		t.Errorf("got %s", s)
+	}
+	if m := i.Meaning(); i.Level != Around || !strings.Contains(m, "shown to another address") || !strings.Contains(m, "prepared link") ||
+		strings.Contains(m, "AI agent") || strings.Contains(m, "obeys") {
+		t.Errorf("level %d: %s", i.Level, m)
+	}
+	// With the own code as well, somebody here has read it.
+	feed(tr, ev{Decoy: "argocd", Followed: note, Time: at(5)})
+	if i := tr.All()[0]; !strings.Contains(i.Meaning(), "AI agent") || strings.Contains(i.Summary(), "prepared link") {
+		t.Errorf("%s %s", i.Summary(), i.Meaning())
 	}
 }

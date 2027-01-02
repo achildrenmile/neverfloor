@@ -44,6 +44,9 @@ type Config struct {
 	// them the lists in the code are used, which anybody can recognise.
 	Names  []string `json:"names,omitempty"`
 	Trades []string `json:"trades,omitempty"`
+
+	// Hints are shown only with the switch -hints. Their example texts are public as well.
+	Hints Hints `json:"hints,omitzero"`
 }
 
 // DefaultConfig is used without a world file.
@@ -52,6 +55,7 @@ func DefaultConfig() Config {
 		Provider: "Halden Managed Hosting", Domain: "halden-hosting.example",
 		Customers: 260, NewCustomerDays: 9,
 		KubeVersion: "v1.32.6", ArgoVersion: "v2.14.11",
+		Hints: defaultHints(),
 	}
 }
 
@@ -112,7 +116,7 @@ func (c Config) validate() error {
 	case !strings.HasPrefix(c.KubeVersion, "v1.") || !strings.HasPrefix(c.ArgoVersion, "v"):
 		return errors.New("versions must look like v1.32.6")
 	}
-	return nil
+	return c.Hints.validate()
 }
 
 // World answers every question about the invented company.
@@ -125,6 +129,8 @@ type World struct {
 	slugs  map[string]int
 	step   int
 	offset int
+
+	hintsOn bool
 }
 
 type state struct {

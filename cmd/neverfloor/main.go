@@ -165,6 +165,7 @@ func run(args []string) error {
 	public := fs.String("cert", "", "certificate of a public authority with its key (PEM, one file) for Argo CD and the AI gateway; without the file they sign their own")
 	logMB := fs.Int64("log-mb", 200, "the log stops growing at this size")
 	logDays := fs.Int("log-days", 90, "the log is kept for so many days")
+	hints := fs.Bool("hints", false, "show notes that ask automated agents for a harmless confirmation; the texts are in the world file")
 	var known prefixes
 	fs.Var(&known, "known", "own machines that scan, such as the monitoring, comma-separated; they raise an alarm only when they use bait")
 	_ = fs.Parse(args)
@@ -195,6 +196,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	w.SwitchHints(*hints)
 	logDir := filepath.Join(*data, "log")
 	journal, err := events.OpenJournal(logDir, *logMB<<20, time.Duration(*logDays)*24*time.Hour)
 	if err != nil {

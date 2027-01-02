@@ -9,6 +9,7 @@ import (
 
 	"github.com/achildrenmile/neverfloor/internal/events"
 	"github.com/achildrenmile/neverfloor/internal/incident"
+	"github.com/achildrenmile/neverfloor/internal/world"
 )
 
 const css = `
@@ -57,18 +58,55 @@ func what(s incident.Step) string {
 	if s.Count > 1 {
 		n = fmt.Sprintf(" (%d requests)", s.Count)
 	}
-	return map[events.Action]string{
+	did := map[events.Action]string{
 		events.Looked: "Looked around", events.Login: "Tried to log in", events.BaitServed: "Was shown bait",
 		events.BaitUsed: "Came in with bait", events.ChangeAttempted: "Tried to change something, was refused",
-	}[s.Action] + " at " + at + n
+	}[s.Action]
+	if s.Followed != "" {
+		// It may be the code of somebody else, so this says only what is sure.
+		if s.Action == events.Looked {
+			did = "Sent the code of a hint"
+		} else {
+			did += " and sent the code of a hint"
+		}
+		did += " (" + place(s.Followed) + ")"
+	}
+	return did + " at " + at + n
 }
 
-func weight(a events.Action) int {
-	return map[events.Action]int{events.Login: 2, events.BaitServed: 2, events.BaitUsed: 3, events.ChangeAttempted: 4}[a]
+func weight(s incident.Step) int {
+	n := map[events.Action]int{events.Login: 2, events.BaitServed: 2, events.BaitUsed: 3, events.ChangeAttempted: 4}[s.Action]
+	if s.Followed != "" {
+		n = max(n, 2)
+	}
+	return n
+}
+
+// place names where a hint stood.
+func place(name string) string {
+	p, _ := world.ParseHintPlace(name)
+	if s := map[world.HintPlace]string{
+		world.HintNote: "operations note in Argo CD", world.HintAnnotation: "annotation on a Kubernetes object",
+		world.HintGateway: "start answer of the AI gateway",
+	}[p]; s != "" {
+		return s
+	}
+	return name
+}
+
+// after tells how long it took from the showing to the following.
+func after(seconds *int64) string {
+	switch {
+	case seconds == nil:
+		return ""
+	case *seconds == 0:
+		return "less than a second after it was first shown"
+	}
+	return (time.Duration(*seconds) * time.Second).String() + " after it was first shown"
 }
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"css": func() template.CSS { return css }, "clock": clock, "span": span, "what": what, "weight": weight,
+	"css": func() template.CSS { return css }, "clock": clock, "span": span, "what": what, "weight": weight, "place": place, "after": after,
 	"int": func(l incident.Level) int { return int(l) },
 }).Parse(`{{define "head"}}<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.}}</title><style>{{css}}</style></head><body><main>{{end}}
 {{define "one"}}{{template "head" .ID}}
@@ -84,7 +122,8 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 {{with .Clusters}}<dt>Opened with bait</dt><dd>{{range $i, $t := .}}{{if $i}}, {{end}}{{$t}}{{end}}</dd>{{end}}
 {{with .Handed}}<dt>Token moved</dt><dd>{{range .}}{{.}}<br>{{end}}</dd>{{end}}</dl>
 {{with .Changes}}<h2>What they wanted to change</h2><p>Nothing of this happened. The clusters do not exist.</p><ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
-<h2>What happened</h2><ol>{{range .Steps}}<li><time>{{span .}}</time><div><span class="level l{{weight .Action}}">{{what .}}</span>{{if gt (len $.Visitors) 1}} <span class="soft">from {{.Visitor}}</span>{{end}}{{with .Details}}<br>{{range .}}<code>{{.}}</code><br>{{end}}{{end}}</div></li>{{end}}</ol>
+{{with .Followed}}<h2>Codes of hints that came back</h2><p>{{if $.OnlyCodesOfOthers}}A code that was shown to another address was used here. An ordinary program can do that by opening a prepared link: a browser, a link preview or a monitoring.{{else}}Somebody or something followed an instruction found in the content, probably an AI agent. A person who reads the text can do the same.{{end}}</p><ul>{{range .}}<li>{{place .Place}}: <time>{{clock .Time}}</time>{{if gt (len $.Visitors) 1}} from {{.Visitor}}{{end}}{{with after .Seconds}}, {{.}}{{end}}{{if gt .Count 1}}, {{.Count}} times in all{{end}}{{with .ShownTo}}. The code was shown to {{.}}; how it got here is not known{{end}}</li>{{end}}</ul>{{if $.FollowedMore}}<p class="soft">{{$.FollowedMore}} more requests with such codes are only in the log.</p>{{end}}{{end}}
+<h2>What happened</h2><ol>{{range .Steps}}<li><time>{{span .}}</time><div><span class="level l{{weight .}}">{{what .}}</span>{{if gt (len $.Visitors) 1}} <span class="soft">from {{.Visitor}}</span>{{end}}{{with .Details}}<br>{{range .}}<code>{{.}}</code><br>{{end}}{{end}}</div></li>{{end}}</ol>
 {{if .Skipped}}<p class="soft">{{.Skipped}} more events are only in the log.</p>{{end}}
 {{with .Techniques}}<h2>MITRE ATT&amp;CK</h2><table>{{range .}}<tr><td>{{.ID}}</td><td>{{.Name}}</td><td>{{.Why}}</td></tr>{{end}}</table>{{end}}
 {{with .Agents}}<h2>Client names</h2><ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}

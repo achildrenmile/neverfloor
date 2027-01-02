@@ -1,13 +1,17 @@
 #!/bin/bash
 # Installs Neverfloor on a fresh Ubuntu or Debian server. deploy.sh copies this folder there and runs it as root:
 #   install.sh <address of the server> [public address or name]
-# Running it again updates the program and keeps secret, log and, unless another is given, the public name. A changed world file is
-# taken over; the old one stays as world.json.old.
+# Running it again updates the program and keeps secret, log, the switch for hints and, unless another is given, the public name.
+# A changed world file is taken over; the old one stays as world.json.old.
 set -euo pipefail
 host=${2:-}
 if [[ -z $host && -r /etc/neverfloor/env ]]; then host=$(sed -n 's/^PUBLIC_HOST=//p' /etc/neverfloor/env); fi
 host=${host:-${1:?address of the server missing}}
 [[ $host =~ ^[A-Za-z0-9.-]+$ ]] || { echo "not an address or name: $host" >&2; exit 2; }
+hints=
+if [[ -r /etc/neverfloor/env ]]; then hints=$(sed -n 's/^HINTS=//p' /etc/neverfloor/env | tail -n 1); fi
+hints=${hints:-false}
+[[ $hints == true || $hints == false ]] || { echo "HINTS in /etc/neverfloor/env must be true or false, not: $hints" >&2; exit 2; }
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 2; }
 cd "$(dirname "$0")"
 
@@ -32,7 +36,7 @@ if ! cmp -s world.json /etc/neverfloor/world.json; then
   install -m 0640 -g neverfloor world.json /etc/neverfloor/world.json
 fi
 install -m 0644 outgoing.nft /etc/neverfloor/outgoing.nft
-echo "PUBLIC_HOST=$host" >/etc/neverfloor/env
+printf 'PUBLIC_HOST=%s\nHINTS=%s\n' "$host" "$hints" >/etc/neverfloor/env
 install -m 0644 neverfloor.service neverfloor-cert.service neverfloor-cert.timer /etc/systemd/system/
 install -m 0755 cert.sh /usr/local/sbin/neverfloor-cert
 

@@ -25,6 +25,13 @@ These run on your own machine and need Go 1.27.5 or newer, `ssh` and `rsync`.
 
 The first key of the log is shown to your machine alone and is kept in `~/.config/neverfloor/`. It is not in any log of the server.
 
+Hints that ask automated agents for a harmless confirmation are off. To turn them on, set `HINTS=true` in `/etc/neverfloor/env` on the server,
+run `systemctl restart neverfloor` and look at `systemctl status neverfloor`; updates keep it. Only the exact lines `HINTS=true` and
+`HINTS=false` are valid. Put your own path and texts (`hints`) in the world file first, the built-in ones are public. Your texts must never ask
+for data, credentials, changes, downloads or requests to another address: the program cannot check that.
+Choose a path that does not sound like an action, such as delete or restart.
+Before going back to a version without hints, take `hints` out of the world file: the old program refuses it and the decoys stay down.
+
 ## What the installation does
 
 - an own user without a shell, a systemd service that may write to one folder only, with 256 MB of memory at most

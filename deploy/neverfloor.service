@@ -6,10 +6,12 @@ Wants=network-online.target
 [Service]
 User=neverfloor
 Group=neverfloor
+# The line HINTS=true in env turns the hints for automated agents on.
+Environment=HINTS=false
 EnvironmentFile=/etc/neverfloor/env
 # Without the firewall rule it does not start: the decoys never open a connection.
 ExecStartPre=+/usr/sbin/nft -f /etc/neverfloor/outgoing.nft
-ExecStart=/usr/local/bin/neverfloor run -data /var/lib/neverfloor -world /etc/neverfloor/world.json -host ${PUBLIC_HOST} -cert /etc/neverfloor/public.pem -argocd 0.0.0.0:443 -kubernetes 0.0.0.0:6443 -ai-gateway 0.0.0.0:4000 -status 127.0.0.1:9180
+ExecStart=/usr/local/bin/neverfloor run -data /var/lib/neverfloor -world /etc/neverfloor/world.json -host ${PUBLIC_HOST} -cert /etc/neverfloor/public.pem -argocd 0.0.0.0:443 -kubernetes 0.0.0.0:6443 -ai-gateway 0.0.0.0:4000 -status 127.0.0.1:9180 -hints=${HINTS}
 Restart=always
 RestartSec=5
 # The certificates are signed at the start and last for a year.

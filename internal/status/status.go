@@ -107,6 +107,19 @@ func metrics(w io.Writer, t *incident.Tracker, j *events.Journal) {
 	for _, k := range slices.SortedFunc(maps.Keys(c), func(a, b [2]string) int { return strings.Compare(a[0]+a[1], b[0]+b[1]) }) {
 		fmt.Fprintf(w, "neverfloor_events_total{decoy=\"%s\",action=\"%s\"} %d\n", k[0], k[1], c[k])
 	}
+	shown, followed := t.Hints()
+	for _, h := range []struct {
+		name, help string
+		by         map[string]uint64
+	}{
+		{"neverfloor_hints_shown_total", "Answers that showed a hint, by place, since the start.", shown},
+		{"neverfloor_hints_followed_total", "Hints that were followed, by the place where they stood, since the start.", followed},
+	} {
+		head(h.name, "counter", h.help)
+		for _, p := range slices.Sorted(maps.Keys(h.by)) {
+			fmt.Fprintf(w, "%s{place=\"%s\"} %d\n", h.name, label.Replace(p), h.by[p])
+		}
+	}
 	entries, dropped, size := j.Stats()
 	head("neverfloor_log_entries", "gauge", "Number of the next entry in the log. It never goes back.")
 	fmt.Fprintf(w, "neverfloor_log_entries %d\n", entries)

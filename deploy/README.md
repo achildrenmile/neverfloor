@@ -88,8 +88,8 @@ restart switch it off again. Only these two exact lines are valid, and updates k
 4. Look whether the decoys answer as before. Then switch hints on as in step 3 above and note the time: it is the dividing line.
 5. Confirm a hint yourself. Then, with the status page open through `ssh -L` as above, run
    `go run ./cmd/neverfloor drill -argocd https://203.0.113.7` and take the time until the message is on your phone. With a look every five
-   minutes it can take that long. Run the drill only once in six hours from the same address, or it joins the old incident and no new message
-   comes.
+   minutes it can take that long. A second drill brings a new message only after six hours without any request from the same address;
+   before that it joins the old incident.
 
 The decoys rest for some seconds at each restart.
 

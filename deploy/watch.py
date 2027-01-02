@@ -8,6 +8,7 @@
 Level 3 and 4 are told at once, and again when an incident gets worse. That an instruction in the content was followed is told at once,
 too, but without sound. Everything else comes once a day. Messages go to the desktop and, if ~/.config/neverfloor/telegram.token exists
 and a chat is paired, to Telegram. Nothing a visitor wrote gets into a message, only addresses, numbers, times and the names of our places.
+Addresses in ~/.config/neverfloor/own are your own: they are marked in messages, and the daily summary counts them apart.
 """
 import datetime as dt
 import ipaddress
@@ -32,6 +33,7 @@ T = {
     "after": ", {n} s after it was shown", "many followed": "{n} new incidents in which an instruction found in the content was followed, probably by AI agents",
     "down": "The server has not given a proper answer three times", "up": "The server answers again",
     "day": "{day}: {n} incidents from {v} addresses. Level 1: {a}, 2: {b}, 3: {c}, 4: {d}", "test": "Messages arrive here",
+    "own": " (own address)", "many own": ", {n} from own addresses", "own tests": ". Own tests: {n}",
 }
 
 
@@ -61,9 +63,21 @@ def marks(incident):
     return sorted(out, key=lambda m: m[0])
 
 
-def named(incident):
+def is_own(incident, own):
+    """Whether every visitor is an own one. One that cannot be read is not."""
+    nets = [ipaddress.ip_network(a) for a in addresses(incident)]
+    return 0 < len(nets) == len(incident.get("visitors") or []) and all(
+        any(n.version == o.version and n.subnet_of(o) for o in own) for n in nets)
+
+
+def named(incident, own):
     who = addresses(incident) or ["?"]
-    return who[0] + (" " + T["more"].format(n=len(who) - 1) if len(who) > 1 else "")
+    return who[0] + (" " + T["more"].format(n=len(who) - 1) if len(who) > 1 else "") + (T["own"] if is_own(incident, own) else "")
+
+
+def many(text, incidents, own):
+    mine = sum(is_own(i, own) for i in incidents)
+    return text + (T["many own"].format(n=mine) if mine else "")
 
 
 def proper(incidents):
@@ -79,8 +93,8 @@ def proper(incidents):
     return out
 
 
-def news(incidents, state, now):
-    """What there is to tell, as (level, title, text). Changes state."""
+def news(incidents, state, now, own=()):
+    """What there is to tell, as (level, title, text). own holds the networks of the owner. Changes state."""
     out, told = [], state.setdefault("told", {})
     marked = [(i, m[0]) for i in incidents if (m := marks(i))]
     if "followed" not in state:  # from an earlier version: what it told is not told again
@@ -90,25 +104,27 @@ def news(incidents, state, now):
         told[i["id"]] = i["level"]
     if len(fresh) > SINGLE:
         top = max(i["level"] for i in fresh)
-        out.append((top, T["title"].format(level=top), T["many"].format(n=len(fresh), four=sum(i["level"] >= 4 for i in fresh))))
+        out.append((top, T["title"].format(level=top), many(T["many"].format(n=len(fresh), four=sum(i["level"] >= 4 for i in fresh)), fresh, own)))
     else:
         for i in sorted(fresh, key=lambda i: i["last"]):
-            text = T["no bait" if i["level"] >= 4 and not i.get("clusters") else min(i["level"], 4)].format(who=named(i), when=moment(i["last"]).strftime("%H:%M"), n=len(i.get("changes") or []))
+            text = T["no bait" if i["level"] >= 4 and not i.get("clusters") else min(i["level"], 4)].format(who=named(i, own), when=moment(i["last"]).strftime("%H:%M"), n=len(i.get("changes") or []))
             out.append((i["level"], T["title"].format(level=i["level"]), text))
     follows = [(i, m) for i, m in marked if i["id"] not in state["followed"]]
     if len(follows) > SINGLE:
-        out.append((2, "Neverfloor", T["many followed"].format(n=len(follows))))
+        out.append((2, "Neverfloor", many(T["many followed"].format(n=len(follows)), [i for i, _ in follows], own)))
     else:
         for i, (when, place, seconds) in sorted(follows, key=lambda f: f[1][0]):
             after = "" if seconds is None else T["after"].format(n=seconds)
-            out.append((2, "Neverfloor", T["followed"].format(who=named(i), place=place, when=when.strftime("%H:%M"), after=after)))
+            out.append((2, "Neverfloor", T["followed"].format(who=named(i, own), place=place, when=when.strftime("%H:%M"), after=after)))
     yesterday = now.date() - dt.timedelta(days=1)
     if now.hour >= SUMMARY_HOUR and state.get("day", "") < now.date().isoformat():
         if "day" in state:  # not on the very first look
             of = [i for i in incidents if moment(i["last"]).date() == yesterday]
+            tests = sum(is_own(i, own) for i in of)
+            of = [i for i in of if not is_own(i, own)]
             level = [sum(i["level"] == n for i in of) for n in (1, 2, 3, 4)]
             out.append((1, "Neverfloor", T["day"].format(day=yesterday.strftime("%-d %b"), n=len(of), v=len({a for i in of for a in addresses(i)}),
-                                                       a=level[0], b=level[1], c=level[2], d=level[3])))
+                                                       a=level[0], b=level[1], c=level[2], d=level[3]) + (T["own tests"].format(n=tests) if tests else "")))
         state["day"] = now.date().isoformat()
     alive = {i["id"] for i in incidents}
     state["told"] = {k: v for k, v in told.items() if k in alive}
@@ -131,6 +147,27 @@ def read(name):
             return f.read().strip()
     except FileNotFoundError:
         return ""
+
+
+def own_networks():
+    """The own addresses: one address or network per line. Nothing in this file may keep an alarm from being told."""
+    out = []
+    try:
+        lines = read("own").splitlines()
+    except (OSError, ValueError) as e:
+        print(f"own: cannot be read ({type(e).__name__})", file=sys.stderr)
+        return out
+    for n, line in enumerate(lines, 1):
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        try:
+            net = ipaddress.ip_network(line, strict=False)
+        except ValueError:
+            print(f"own: line {n} is no address or network, skipped", file=sys.stderr)
+            continue
+        out.append(net.supernet(new_prefix=64) if net.version == 6 and net.prefixlen > 64 else net)  # Neverfloor knows no less than a /64
+    return out
 
 
 def telegram(method, **body):
@@ -189,7 +226,7 @@ def watch(server):
     good = proper(incidents)
     todo = reach(incidents is not None and len(good) == len(incidents), state)
     if incidents is not None:
-        todo += news(good, state, dt.datetime.now().astimezone())
+        todo += news(good, state, dt.datetime.now().astimezone(), own_networks())
     for m in todo:
         desktop(*m)
     chat = read("telegram.chat")

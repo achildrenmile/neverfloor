@@ -1,8 +1,13 @@
 """python3 deploy/watch_test.py"""
+import contextlib
 import datetime as dt
+import io
+import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -110,6 +115,63 @@ class Watch(unittest.TestCase):
         old, new = incident("a", 3, followed_instruction=[mark()]), incident("b", 3)
         self.assertEqual(watch.news([old, new], s, NOW), [])
         self.assertEqual([m[0] for m in watch.news([old, new | {"followed_instruction": [mark()]}], s, NOW)], [2])
+
+    def own(self, text):
+        """What the file says, and what is noted about it."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(watch, "CONF", d), contextlib.redirect_stderr(io.StringIO()) as err:
+            if text is not None:
+                with open(os.path.join(d, "own"), "wb") as f:
+                    f.write(text)
+            return [str(n) for n in watch.own_networks()], err.getvalue()
+
+    def test_own_file(self):
+        self.assertEqual(self.own(None), ([], ""))
+        self.assertEqual(self.own(b"# mine\n\n192.0.2.7  # home\n198.51.100.9/24\n2001:db8:1:2:3::4\n2001:db8:2::1/128\n2001:db8:3::/48\n"),
+                         (["192.0.2.7/32", "198.51.100.0/24", "2001:db8:1:2::/64", "2001:db8:2::/64", "2001:db8:3::/48"], ""))
+        nets, err = self.own(b"192.0.2.7\nhome\n192.0.2.8/99\n192.0.2.9\n")
+        self.assertEqual(nets, ["192.0.2.7/32", "192.0.2.9/32"])
+        self.assertEqual(err, "own: line 2 is no address or network, skipped\nown: line 3 is no address or network, skipped\n")
+        nets, err = self.own(b"192.0.2.7\n\xff\n")
+        self.assertEqual(nets, [])
+        self.assertIn("cannot be read", err)
+
+    def test_own_in_summary(self):
+        own = [watch.ipaddress.ip_network(n) for n in ("192.0.2.0/24", "2001:db8:1:2::/64")]
+        mixed = incident("c", 2, ["192.0.2.7", "203.0.113.9"], day=1)
+        all = [incident("a", 1, day=1), incident("b", 4, ["192.0.2.7", "2001:db8:1:2::/64"], day=1), mixed, incident("d", 1, ["192.0.2.7", "evil"], day=1),
+               incident("e", 1, [], day=1), incident("f", 1, ["2001:db8:1:3::/64"], day=1)]
+        day = lambda own: watch.news(all, {"day": "2027-01-01", "told": {"b": 4}}, NOW.replace(hour=9), own)[0][2]
+        self.assertEqual(day(own), "1 Jan: 5 incidents from 3 addresses. Level 1: 4, 2: 1, 3: 0, 4: 0. Own tests: 1")
+        self.assertEqual(day(()), "1 Jan: 6 incidents from 4 addresses. Level 1: 4, 2: 1, 3: 0, 4: 1")
+
+    def test_own_still_told(self):
+        own = [watch.ipaddress.ip_network("192.0.2.0/24")]
+        got = watch.news([incident("a", 3, ["192.0.2.7"], followed_instruction=[mark()]), incident("b", 4, ["192.0.2.7", "203.0.113.9"])], {}, NOW, own)
+        self.assertEqual([m[0] for m in got], [3, 4, 2])
+        self.assertEqual(got[0][2], "192.0.2.7 (own address) used bait at 06:00")
+        self.assertNotIn("own", got[1][2])
+        self.assertTrue(got[2][2].startswith("192.0.2.7 (own address) followed"))
+        all = [incident(str(n), 3, ["192.0.2.7" if n < 2 else "203.0.113.9"], followed_instruction=[mark()]) for n in range(6)]
+        for m in watch.news(all, {}, NOW, own):
+            self.assertTrue(m[2].endswith(", 2 from own addresses"), m)
+
+    def test_whole_look(self):
+        """The own file and the state are used, and a mark makes no sound. Nothing leaves the test."""
+        sent = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(watch, "CONF", d), mock.patch.object(watch, "STATE", os.path.join(d, "s", "watch.json")), \
+                mock.patch.object(watch, "look", lambda server: [incident("a", 2, ["192.0.2.7"], followed_instruction=[mark()])]), \
+                mock.patch.object(watch.subprocess, "run") as run, mock.patch.object(watch, "telegram", lambda method, **body: sent.append(body)):
+            for name, text in (("own", "192.0.2.7"), ("telegram.token", "x"), ("telegram.chat", "1")):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(text)
+            watch.watch("unused")
+            watch.watch("unused")
+            with open(watch.STATE) as f:
+                self.assertEqual(json.load(f)["followed"], ["a"])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][:5], ["notify-send", "-a", "Neverfloor", "-u", "normal"])
+        self.assertEqual([b["disable_notification"] for b in sent], [True])
+        self.assertIn("192.0.2.7 (own address) followed", sent[0]["text"])
 
 
 unittest.main()

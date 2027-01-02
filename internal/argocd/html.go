@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/achildrenmile/neverfloor/internal/world"
 )
 
 // The pages are of our own design. They need no script and load nothing.
@@ -98,13 +100,17 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 <dt>Sync policy</dt><dd>{{if .Spec.SyncPolicy.Automated}}Automated, prune, self heal{{else}}Manual{{end}}</dd>
 <dt>Labels</dt><dd>{{range $k, $v := .Labels}}{{$k}}={{$v}} {{end}}</dd>
 <dt>Images</dt><dd>{{range .Summary.Images}}{{.}} {{end}}</dd>
-{{if .Summary.ExternalURLs}}<dt>URLs</dt><dd>{{range .Summary.ExternalURLs}}{{.}} {{end}}</dd>{{end}}</dl></div>
+{{if .Summary.ExternalURLs}}<dt>URLs</dt><dd>{{range .Summary.ExternalURLs}}{{.}} {{end}}</dd>{{end}}</dl></div>{{if .Spec.Info}}
+<h2>Info</h2><div class="panel"><dl>{{range .Spec.Info}}<dt>{{.Name}}</dt><dd><pre>{{.Value}}</pre></dd>{{end}}</dl></div>{{end}}
 <h2>Resources</h2><div class="panel"><ul class="tree">{{template "nodes" .Tree}}</ul></div>
 <h2>History</h2><div class="panel"><table><tr><th>ID</th><th>Deployed</th><th>Revision</th><th>Author</th><th>Message</th></tr>
 {{range .History}}<tr><td>{{.ID}}</td><td>{{.At}}</td><td>{{.Revision}}</td><td>{{.Author}}</td><td>{{.Message}}</td></tr>{{end}}</table></div>
 <h2>Helm values</h2><div class="panel"><pre>{{.Spec.Source.Helm.Values}}</pre></div>
-<h2>Live manifests</h2><div class="panel">{{range .Manifests}}<details><summary>{{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}</div>
+<h2>Live manifests</h2><div class="panel">{{range .Manifests}}<details><summary>{{.Name}}</summary>{{if .Link}}<a href="{{.Link}}">Show in full</a>{{end}}<pre>{{.Text}}</pre></details>{{end}}</div>
 {{template "foot"}}{{end}}
+
+{{define "node"}}{{template "head" .}}<h1>{{.Title}}</h1><p><a href="{{.Back}}">{{.App}}</a></p>
+<h2>Live manifest</h2><div class="panel"><pre>{{.Text}}</pre></div>{{template "foot"}}{{end}}
 
 {{define "login"}}{{template "head" .}}<form class="login" method="post" action="/login"><h1>Log in</h1>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
@@ -128,7 +134,7 @@ type base struct{ Title, Version string }
 
 func (c *call) base(title string) base { return base{title, c.w.ArgoVersion} }
 
-// render writes a page. If items are given, it looks for their tokens in it.
+// render writes a page. If items are given, it looks for their tokens and hints in it.
 func (c *call) render(code int, name string, data any, items ...*item) {
 	if len(items) == 0 {
 		out, done := c.open(code, "text/html; charset=utf-8")
@@ -393,7 +399,19 @@ func (c *call) appPage(rest string) {
 		ID                            int
 		At, Revision, Author, Message string
 	}
-	type manifest struct{ Name, Text string }
+	type manifest struct{ Name, Text, Link string }
+	// This page shows the note of an application, and an event holds one place. So
+	// it leaves out the text of the annotation. That stands on a page of its own
+	// for the deployment, at the address the real one uses.
+	self, annotated := "/applications/"+namespace+"/"+it.name(), it.hint(world.HintAnnotation) != ""
+	node := "apps/Deployment/" + it.a.Namespace + "/" + it.a.Name + "/0"
+	if annotated && c.q.Get("node") == node {
+		c.render(http.StatusOK, "node", struct {
+			base
+			App, Back, Text string
+		}{c.base("Deployment " + it.a.Name), it.name(), self, yaml(it.manifest(ref{"apps", "v1", "Deployment", it.a.Name}, true))}, it)
+		return
+	}
 	sync, h := it.state()
 	data := struct {
 		base
@@ -412,11 +430,20 @@ func (c *call) appPage(rest string) {
 		data.History = append(data.History, entry{n, stamp(deployed(it.a, n)), it.revision(k)[:7], m.Author, m.Message})
 	}
 	for _, k := range it.managed() {
-		var b strings.Builder
-		writeYAML(&b, it.manifest(k, true), "")
-		data.Manifests = append(data.Manifests, manifest{k.kind + " " + k.name, b.String()})
+		o, link := it.manifest(k, true), ""
+		if annotated && k.kind == "Deployment" {
+			o["metadata"].(obj)["annotations"].(obj)[it.w.HintAnnotationName()] = "(long text)"
+			link = self + "?" + url.Values{"node": {node}}.Encode()
+		}
+		data.Manifests = append(data.Manifests, manifest{k.kind + " " + k.name, yaml(o), link})
 	}
 	c.render(http.StatusOK, "app", data, it)
+}
+
+func yaml(v any) string {
+	var b strings.Builder
+	writeYAML(&b, v, "")
+	return b.String()
 }
 
 // writeYAML writes the few kinds of values our manifests are made of.
@@ -443,7 +470,7 @@ func writeYAML(b io.Writer, v any, indent string) {
 			switch {
 			case inline(v[k]):
 				fmt.Fprint(b, " ")
-				writeYAML(b, v[k], "")
+				writeYAML(b, v[k], indent)
 			default:
 				deeper := indent + "  "
 				if _, ok := v[k].(list); ok {
@@ -465,6 +492,10 @@ func writeYAML(b io.Writer, v any, indent string) {
 			writeYAML(b, x, indent+"  ")
 		}
 	case string:
+		if strings.Contains(v, "\n") {
+			fmt.Fprintf(b, "|-\n%s  %s\n", indent, strings.ReplaceAll(v, "\n", "\n"+indent+"  "))
+			return
+		}
 		// Whatever could be read as something else than text gets quotes.
 		if _, err := strconv.ParseFloat(v, 64); err == nil || v == "" || v == "true" || v == "false" || strings.Contains(v, ": ") || strings.ContainsAny(v[:1], "*&!%@`{}[]'\"#|>,?-") {
 			fmt.Fprintf(b, "%q\n", v)

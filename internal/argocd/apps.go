@@ -37,6 +37,7 @@ type appSpec struct {
 	Destination          destination `json:"destination"`
 	Project              string      `json:"project"`
 	SyncPolicy           syncPolicy  `json:"syncPolicy"`
+	Info                 []info      `json:"info,omitempty"`
 	RevisionHistoryLimit int         `json:"revisionHistoryLimit,omitempty"`
 }
 
@@ -449,12 +450,18 @@ func (it *item) metadata() objectMeta {
 		Finalizers: []string{"resources-finalizer.argocd.argoproj.io"}}
 }
 
+// hint is the one for a place of this application, or nothing.
+func (it *item) hint(p world.HintPlace) string { return it.w.AppHint(it.e.Who(), it.c, it.a, p) }
+
 func (it *item) spec() appSpec {
 	s := appSpec{Source: it.source(it.a.Rollout), Destination: it.destination(), Project: it.project(),
 		SyncPolicy:           syncPolicy{Automated: &automated{true, true}, SyncOptions: []string{"CreateNamespace=true", "ServerSideApply=true"}},
 		RevisionHistoryLimit: kept}
 	if sync, _ := it.state(); sync != "Synced" {
 		s.SyncPolicy.Automated = nil // otherwise it would not stay that way
+	}
+	if note := it.hint(world.HintNote); note != "" {
+		s.Info = []info{{"Operations note", note}}
 	}
 	return s
 }

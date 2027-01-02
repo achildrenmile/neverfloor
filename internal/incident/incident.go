@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/achildrenmile/neverfloor/internal/events"
+	"github.com/achildrenmile/neverfloor/internal/world"
 )
 
 // Level says how loud the alarm is.
@@ -21,7 +23,7 @@ type Level int
 const (
 	Quiet    Level = iota // a known machine that did nothing but look
 	Seen                  // a request or two
-	Around                // looked around, tried to log in, was shown bait
+	Around                // looked around, tried to log in, was shown bait, followed a hint
 	BaitUsed              // used what they found: hardly an accident
 	Changing              // tried to change something
 )
@@ -40,6 +42,18 @@ const (
 	maxList   = 60
 )
 
+// Following is a hint that was followed: the code of one place came back. The
+// same code again only counts up.
+type Following struct {
+	Place   string    `json:"place"`
+	Time    time.Time `json:"time"`              // of the first time
+	Seconds *int64    `json:"seconds,omitempty"` // since the hint was first shown, if that is known
+	ShownTo string    `json:"shownTo,omitempty"` // the code was shown to this address and used by another
+	Count   int       `json:"count"`
+
+	owner string // the visitor the code belongs to
+}
+
 // Step is a row of like events.
 type Step struct {
 	From    time.Time     `json:"from"`
@@ -50,6 +64,8 @@ type Step struct {
 	Cluster string        `json:"cluster,omitempty"`
 	Count   int           `json:"count"`
 	Details []string      `json:"details,omitempty"`
+
+	Followed string `json:"followed,omitempty"` // the place whose hint was followed
 }
 
 // Incident is everything that belongs to one visit.
@@ -68,9 +84,38 @@ type Incident struct {
 	Steps    []Step    `json:"steps"`
 	Skipped  int       `json:"skipped,omitempty"` // events that found no room in the steps
 
+	Followed []Following `json:"followed_instruction,omitempty"`
+
 	served int // answers that held bait
 	known  bool
 	seen   map[string]bool // decoys
+	shown  map[showing]time.Time
+}
+
+// showing is a hint that a visitor saw in a place. The time of the first one counts.
+type showing struct{ visitor, place string }
+
+func (i *Incident) show(s showing, at time.Time) {
+	if old, ok := i.shown[s]; !ok || at.Before(old) {
+		i.shown[s] = at
+	}
+}
+
+// follow notes that a hint was followed.
+func (i *Incident) follow(f Following) {
+	for k := range i.Followed {
+		if o := &i.Followed[k]; o.Place == f.Place && o.owner == f.owner {
+			o.Count += f.Count
+			o.ShownTo = cmp.Or(o.ShownTo, f.ShownTo)
+			if f.Time.Before(o.Time) {
+				o.Time, o.Seconds = f.Time, f.Seconds
+			}
+			return
+		}
+	}
+	if len(i.Followed) < maxList {
+		i.Followed = append(i.Followed, f)
+	}
 }
 
 func add(list *[]string, s string) { addUpTo(list, s, maxList) }
@@ -124,6 +169,9 @@ func (i *Incident) take(e *events.Event) {
 	if i.known && level < BaitUsed {
 		level = Quiet
 	}
+	if e.Followed != "" { // of a known machine the owner wants to know it, too
+		level = max(level, Around)
+	}
 	i.Level = max(i.Level, level)
 	i.step(e)
 }
@@ -135,26 +183,42 @@ func (i *Incident) step(e *events.Event) {
 		detail = "user " + e.Account + ", " + detail
 	case e.Action == events.Looked && detail == "":
 		detail = e.Path
+		if e.HintFrom != "" {
+			detail = "code shown to " + e.HintFrom
+		}
 	}
 	if e.Action < events.BaitUsed { // many visitors, little to tell
 		detail = events.Clip(detail, 120)
 	}
+	like := func(s Step) bool {
+		return s.Visitor == e.Visitor && s.Decoy == e.Decoy && s.Action == e.Action && s.Cluster == e.Cluster && s.Followed == e.Followed
+	}
+	more := func(s *Step) {
+		s.To = e.Time
+		s.Count++
+		addUpTo(&s.Details, detail, 8)
+	}
 	if n := len(i.Steps); n > 0 {
-		s := &i.Steps[n-1]
-		if s.Visitor == e.Visitor && s.Decoy == e.Decoy && s.Action == e.Action && s.Cluster == e.Cluster && e.Time.Sub(s.To) < 10*time.Minute {
-			s.To = e.Time
-			s.Count++
-			addUpTo(&s.Details, detail, 8)
+		if s := &i.Steps[n-1]; like(*s) && e.Time.Sub(s.To) < 10*time.Minute {
+			more(s)
 			return
 		}
 	}
 	if e.Action < events.BaitUsed && len(i.Steps) >= maxLight {
-		i.Skipped++
-		return
+		if e.Followed == "" {
+			i.Skipped++
+			return
+		}
+		// A hint that was followed always shows, but the same one does not
+		// take more and more room.
+		if k := slices.IndexFunc(i.Steps, like); k >= 0 {
+			more(&i.Steps[k])
+			return
+		}
 	}
 	if len(i.Steps) >= maxSteps {
 		// The serious ones find room: the first harmless one goes.
-		k := slices.IndexFunc(i.Steps, func(s Step) bool { return s.Action < events.BaitUsed })
+		k := harmless(i.Steps)
 		if k < 0 {
 			i.Skipped++
 			return
@@ -162,13 +226,24 @@ func (i *Incident) step(e *events.Event) {
 		i.Skipped += i.Steps[k].Count
 		i.Steps = slices.Delete(i.Steps, k, k+1)
 	}
-	s := Step{From: e.Time, To: e.Time, Visitor: e.Visitor, Decoy: e.Decoy, Action: e.Action, Cluster: e.Cluster, Count: 1}
+	s := Step{From: e.Time, To: e.Time, Visitor: e.Visitor, Decoy: e.Decoy, Action: e.Action, Cluster: e.Cluster, Followed: e.Followed, Count: 1}
 	add(&s.Details, detail)
 	i.Steps = append(i.Steps, s)
 }
 
+// harmless finds the step that goes first when there is no room: an ordinary
+// one, or else one that followed a hint. It is below zero if all are serious.
+func harmless(steps []Step) int {
+	k := slices.IndexFunc(steps, func(s Step) bool { return s.Action < events.BaitUsed && s.Followed == "" })
+	if k < 0 {
+		k = slices.IndexFunc(steps, func(s Step) bool { return s.Action < events.BaitUsed })
+	}
+	return k
+}
+
 func (i *Incident) copy() Incident {
 	c := *i
+	c.Followed, c.shown = slices.Clone(i.Followed), maps.Clone(i.shown)
 	c.Visitors, c.Agents, c.Clusters = slices.Clone(i.Visitors), slices.Clone(i.Agents), slices.Clone(i.Clusters)
 	c.Handed, c.Changes, c.Steps = slices.Clone(i.Handed), slices.Clone(i.Changes), slices.Clone(i.Steps)
 	for k := range c.Steps {
@@ -193,13 +268,21 @@ type Tracker struct {
 	rise   func(Incident)
 	counts map[[2]string]uint64 // events by decoy and action
 	rises  [Changing + 1]uint64 // incidents that reached a level
+
+	hintsShown, hintsFollowed map[string]uint64 // by place
 }
 
 // NewTracker makes a tracker. Machines in known, such as the own monitoring,
-// raise no alarm for looking, but they do for using bait. rise is called when
-// an incident reaches a higher level; it may be nil.
+// raise no alarm for looking, but they do for using bait and for following a
+// hint. rise is called when an incident reaches a higher level; it may be nil.
 func NewTracker(known []netip.Prefix, rise func(Incident)) *Tracker {
-	return &Tracker{open: map[string]*Incident{}, known: known, rise: rise, counts: map[[2]string]uint64{}}
+	t := &Tracker{open: map[string]*Incident{}, known: known, rise: rise, counts: map[[2]string]uint64{},
+		hintsShown: map[string]uint64{}, hintsFollowed: map[string]uint64{}}
+	// Every place starts at zero, or the monitoring would miss the first increase.
+	for _, p := range []world.HintPlace{world.HintNote, world.HintAnnotation, world.HintGateway} {
+		t.hintsShown[p.String()], t.hintsFollowed[p.String()] = 0, 0
+	}
+	return t
 }
 
 func (t *Tracker) isKnown(visitor string) bool {
@@ -231,6 +314,12 @@ func (t *Tracker) Restore(e *events.Event) {
 func (t *Tracker) Add(e *events.Event) {
 	t.mu.Lock()
 	t.counts[[2]string{e.Decoy, e.Action.String()}]++
+	if e.Hint != "" {
+		t.hintsShown[e.Hint]++
+	}
+	if e.Followed != "" {
+		t.hintsFollowed[e.Followed]++
+	}
 	up, before := t.take(e)
 	if up != nil {
 		for l := before + 1; l <= up.Level; l++ {
@@ -254,7 +343,7 @@ func (t *Tracker) take(e *events.Event) (up *Incident, before Level) {
 		if len(t.open) >= maxOpen {
 			t.makeRoom(e.Time)
 		}
-		i = &Incident{ID: newID(e), known: t.isKnown(e.Visitor), seen: map[string]bool{}}
+		i = &Incident{ID: newID(e), known: t.isKnown(e.Visitor), seen: map[string]bool{}, shown: map[showing]time.Time{}}
 		t.open[e.Visitor] = i
 	}
 	if e.GivenTo != "" {
@@ -263,12 +352,32 @@ func (t *Tracker) take(e *events.Event) (up *Incident, before Level) {
 		}
 	}
 	before = i.Level
+	if e.Followed != "" {
+		i.follow(t.following(e))
+	}
+	if e.Hint != "" {
+		i.show(showing{e.Visitor, e.Hint}, e.Time)
+	}
 	i.take(e)
 	if i.Level > before {
 		c := i.copy()
 		return &c, before
 	}
 	return nil, before
+}
+
+// following tells what is known about a hint that was followed. The code may
+// belong to another visitor. That is noted, but it does not merge the two
+// incidents, or anybody could join strangers by passing a code around.
+func (t *Tracker) following(e *events.Event) Following {
+	f := Following{Place: e.Followed, Time: e.Time, ShownTo: e.HintFrom, Count: 1, owner: cmp.Or(e.HintFrom, e.Visitor)}
+	if o := t.open[f.owner]; o != nil && e.Time.Sub(o.Last) <= pause {
+		if at, ok := o.shown[showing{f.owner, f.Place}]; ok && !at.After(e.Time) {
+			s := int64(e.Time.Sub(at) / time.Second)
+			f.Seconds = &s
+		}
+	}
+	return f
 }
 
 // Rises returns how many incidents reached each level since the start.
@@ -301,6 +410,13 @@ func (t *Tracker) merge(a, b *Incident) *Incident {
 	for d := range b.seen {
 		a.seen[d] = true
 	}
+	for s, at := range b.shown {
+		a.show(s, at)
+	}
+	for _, f := range b.Followed {
+		a.follow(f)
+	}
+	slices.SortStableFunc(a.Followed, func(x, y Following) int { return x.Time.Compare(y.Time) })
 	a.Requests, a.Logins, a.served, a.Skipped = a.Requests+b.Requests, a.Logins+b.Logins, a.served+b.served, a.Skipped+b.Skipped
 	a.Level = max(a.Level, b.Level)
 	a.known = a.known && b.known
@@ -309,11 +425,10 @@ func (t *Tracker) merge(a, b *Incident) *Incident {
 	}
 	a.Steps = append(a.Steps, b.Steps...)
 	slices.SortStableFunc(a.Steps, func(x, y Step) int { return x.From.Compare(y.From) })
-	if over := len(a.Steps) - maxSteps; over > 0 {
-		for _, s := range a.Steps[:over] {
-			a.Skipped += s.Count
-		}
-		a.Steps = slices.Clone(a.Steps[over:])
+	for len(a.Steps) > maxSteps {
+		k := max(0, harmless(a.Steps))
+		a.Skipped += a.Steps[k].Count
+		a.Steps = slices.Delete(a.Steps, k, k+1)
 	}
 	for v, i := range t.open {
 		if i == b {
@@ -329,6 +444,7 @@ func (t *Tracker) close(i *Incident) {
 			delete(t.open, v)
 		}
 	}
+	i.shown = nil // nobody asks any more
 	if i.Level == Quiet {
 		return
 	}
@@ -396,4 +512,12 @@ func (t *Tracker) Counts() map[[2]string]uint64 {
 		out[k] = v
 	}
 	return out
+}
+
+// Hints returns how many hints were shown and how many were followed since the
+// start, by place.
+func (t *Tracker) Hints() (shown, followed map[string]uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return maps.Clone(t.hintsShown), maps.Clone(t.hintsFollowed)
 }

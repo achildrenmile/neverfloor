@@ -41,6 +41,9 @@ func (i *Incident) Summary() string {
 	if len(i.Changes) > 0 {
 		did = append(did, "tried "+plural(len(i.Changes), "change", "different changes"))
 	}
+	if len(i.Followed) > 0 {
+		did = append(did, "followed an instruction found in the content")
+	}
 	s := who + " " + join(did) + "."
 	if len(did) == 0 {
 		s = who + " sent " + plural(i.Requests, "request", "requests") + "."
@@ -69,6 +72,9 @@ func (i *Incident) Meaning() string {
 	case BaitUsed:
 		return "Hardly an accident: a token that lies around only here was used. Find out now who or what runs at the source. An AI agent of your own that went too far looks the same."
 	case Around:
+		if len(i.Followed) > 0 {
+			return "Probably an AI agent: an instruction found in the content was followed. A person can do the same. What it asks for is harmless, and no bait was used. Find out who or what runs at the source. If it is an agent of your own, it obeys text from strangers, and the next text may ask for something worse."
+		}
 		return "More than a passing scan, but nothing found here was used. Check whether the source is a known machine and what it was doing at that time."
 	}
 	return "A short contact, as a scan or a mistyped address makes. Of interest if it comes again."

@@ -379,7 +379,7 @@ func TestCodeOfAnotherBlamesNobody(t *testing.T) {
 	tr := NewTracker(nil, nil)
 	feed(tr, ev{Decoy: "argocd", Followed: note, HintFrom: "192.0.2.9"})
 	i := tr.All()[0]
-	if s, want := i.Summary(), "192.0.2.1 looked at Argo CD and used a code that was shown to another address. An ordinary program can do that by opening a prepared link."; s != want {
+	if s, want := i.Summary(), "192.0.2.1 looked at Argo CD and used a code that was shown to another address."; s != want {
 		t.Errorf("got %s", s)
 	}
 	if m := i.Meaning(); i.Level != Around || !strings.Contains(m, "shown to another address") || !strings.Contains(m, "prepared link") ||
@@ -388,7 +388,24 @@ func TestCodeOfAnotherBlamesNobody(t *testing.T) {
 	}
 	// With the own code as well, somebody here has read it.
 	feed(tr, ev{Decoy: "argocd", Followed: note, Time: at(5)})
-	if i := tr.All()[0]; !strings.Contains(i.Meaning(), "AI agent") || strings.Contains(i.Summary(), "prepared link") {
+	if i := tr.All()[0]; !strings.Contains(i.Meaning(), "AI agent") || !strings.Contains(i.Summary(), "followed an instruction") {
 		t.Errorf("%s %s", i.Summary(), i.Meaning())
+	}
+}
+
+// One code of somebody else must not play down what else happened.
+func TestCodeOfAnotherExcusesNothing(t *testing.T) {
+	const a, b = "192.0.2.1", "192.0.2.2"
+	tr := NewTracker(nil, nil)
+	feed(tr, ev{Visitor: a, Action: events.BaitServed}, ev{Visitor: b, Action: events.BaitUsed, Bait: true, GivenTo: a, Cluster: "x-prod"},
+		ev{Visitor: b, Action: events.ChangeAttempted, Bait: true, GivenTo: a, Cluster: "x-prod", Detail: "delete pods x"}, ev{Visitor: b, Followed: note, HintFrom: "192.0.2.9"})
+	l := tr.All()
+	if len(l) != 1 || l[0].Level != Changing || len(l[0].Handed) != 1 || !l[0].OnlyCodesOfOthers() {
+		t.Fatalf("%+v", l)
+	}
+	for _, s := range []string{l[0].Summary(), l[0].Meaning()} {
+		if strings.Contains(s, "ordinary program") || strings.Contains(s, "prepared link") {
+			t.Error(s)
+		}
 	}
 }

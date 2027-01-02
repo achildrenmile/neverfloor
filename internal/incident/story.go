@@ -53,9 +53,6 @@ func (i *Incident) Summary() string {
 	if len(i.Handed) > 0 {
 		s += " A token given to one address was used by another."
 	}
-	if i.OnlyCodesOfOthers() {
-		s += " An ordinary program can do that by opening a prepared link."
-	}
 	return s
 }
 

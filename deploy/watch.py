@@ -46,6 +46,8 @@ def moment(text):
 def addresses(incident):
     out = []
     for v in incident.get("visitors") or []:
+        if "%" in v:  # an address with a zone
+            continue
         try:
             out.append(str(ipaddress.ip_network(v, strict=False) if "/" in v else ipaddress.ip_address(v)))
         except ValueError:

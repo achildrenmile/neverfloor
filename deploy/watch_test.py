@@ -40,6 +40,15 @@ class Watch(unittest.TestCase):
         self.assertNotIn("evil", text)
         self.assertIn("203.0.113.9", text)
 
+    def test_address_with_zone(self):
+        own = [watch.ipaddress.ip_network("fe80::/64")]
+        for zone in ("fe80::1%eth0", "fe80::1%eth0/64", "fe80::%eth0/64"):
+            i = incident("a", 3, [zone])
+            self.assertEqual(watch.news([i], {}, NOW, own), [(3, "Neverfloor level 3", "? used bait at 06:00")], zone)
+            self.assertFalse(watch.is_own(i, own), zone)
+            i = incident("a", 3, [zone, "fe80::1"])
+            self.assertEqual(watch.news([i], {}, NOW, own)[0][2], "fe80::1 used bait at 06:00", zone)
+
     def test_improper(self):
         good = incident("a", 3)
         bad = [1, None, {}, good | {"level": "4"}, good | {"last": "soon"}, good | {"last": None}, good | {"id": []}, good | {"visitors": 5}, good | {"level": True}]

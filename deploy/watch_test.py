@@ -243,5 +243,42 @@ class Watch(unittest.TestCase):
         self.assertEqual(watch.news(all, {}, NOW)[0][2], "2 new incidents in which an instruction found in the content was followed, probably by AI agents. "
                          "4 new incidents in which a code was used that was shown to another address")
 
+    def test_passed_code_hides_nothing(self):
+        passed, later = mark(hour=5, visitor="192.0.2.7", shownTo="198.51.100.7"), mark(hour=8, visitor="192.0.2.7", shownTo="198.51.100.8")
+        mine = mark(visitor="192.0.2.7")
+        for visitor in (True, False):
+            for looks, want in (([[passed], [passed, mine], [passed, mine, later]], ["used a code", "followed", ""]),
+                                ([[passed], [passed, later]], ["used a code", ""]),
+                                ([[mine], [passed, mine], [passed, mine, later]], ["followed", "", ""]),
+                                ([[passed, mine], [passed, mine, later]], ["followed", ""])):
+                s = {}
+                for marks, text in zip(looks, want):
+                    marks = [m if visitor else {k: v for k, v in m.items() if k != "visitor"} for m in marks]
+                    got = watch.news([incident("a", 2, followed_instruction=marks)], s, NOW)
+                    self.assertEqual(len(got), 1 if text else 0, (looks, got))
+                    self.assertIn(text, str(got))
+
+    def test_passed_code_and_merge(self):
+        passed, mine = mark(hour=5, visitor="192.0.2.7", shownTo="198.51.100.7"), mark(visitor="203.0.113.9")
+        both = incident("a", 2, ["192.0.2.7", "203.0.113.9"], followed_instruction=[passed, mine])
+        for a, b in ((passed, mine), (mine, passed)):  # both told before
+            s = {}
+            self.assertEqual(len(watch.news([incident("a", 2, followed_instruction=[a]), incident("b", 2, followed_instruction=[b])], s, NOW)), 2)
+            self.assertEqual(watch.news([both], s, NOW), [])
+        for id in "ab":  # the own code comes with the merge, the passed one was told
+            s = {}
+            watch.news([incident(id, 2, followed_instruction=[passed])], s, NOW)
+            self.assertTrue(watch.news([both], s, NOW)[0][2].startswith("203.0.113.9 followed"))
+            self.assertEqual(watch.news([both], s, NOW), [])
+            s = {}  # the other way round
+            watch.news([incident(id, 2, followed_instruction=[mine])], s, NOW)
+            self.assertEqual(watch.news([both], s, NOW), [])
+
+    def test_passed_code_of_earlier_version(self):
+        s, i = {"told": {"a": 3}}, incident("a", 3, followed_instruction=[mark(hour=5, shownTo="198.51.100.7")])
+        self.assertEqual(watch.news([i], s, NOW), [])
+        i["followed_instruction"].append(mark())
+        self.assertEqual(len(watch.news([i], s, NOW)), 1)
+
 
 unittest.main()

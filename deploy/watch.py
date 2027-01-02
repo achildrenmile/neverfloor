@@ -62,20 +62,22 @@ def marks(incident):
             who = addresses({"visitors": [visitor]}) if isinstance(visitor, str) else []
             out.append({"place": place, "when": when, "seconds": seconds if type(seconds) is int and 0 <= seconds < 10**7 else None,
                         "passed": bool(f.get("shownTo")), "who": {"visitors": who} if who else incident,
-                        "key": " ".join((who[0], f["place"], when.astimezone(dt.timezone.utc).isoformat())) if who else None})
+                        "key": " ".join((who[0], f["place"], when.astimezone(dt.timezone.utc).isoformat(), "passed" if f.get("shownTo") else "own")) if who else None})
         except (TypeError, KeyError, ValueError, OverflowError, AttributeError):
             pass
     return out
 
 
 def follows(marked, state):
-    """The mark to tell of each incident that has a new one: with the own code before a passed one, then the first."""
-    out = []
+    """The mark to tell of each incident that has a new one. A passed code is told once and only before an own one; it never hides an own one."""
+    out, known = [], set(state.get("marks", []))  # after a merge a mark may be told already
     for i, all in marked:
-        new = [m for m in all if m["key"] is None or m["key"] not in state.get("marks", [])]  # after a merge it may be told already
-        if new and i["id"] not in state["followed"]:
-            out.append(min(new, key=lambda m: (m["passed"], m["when"])))
-            state["followed"].append(i["id"])
+        own = [m for m in all if not m["passed"]]
+        new = [m for m in own or all if m["key"] is None or m["key"] not in known]
+        kind = state["followed" if own else "passed"]
+        if new and i["id"] not in kind and i["id"] not in state["followed"]:
+            out.append(min(new, key=lambda m: m["when"]))
+            kind.append(i["id"])
     state["marks"] = sorted({m["key"] for _, all in marked for m in all if m["key"]})
     return sorted(out, key=lambda m: m["when"])
 
@@ -115,7 +117,9 @@ def news(incidents, state, now, own=()):
     out, told = [], state.setdefault("told", {})
     marked = [(i, m) for i in incidents if (m := marks(i))]
     if "followed" not in state:  # from an earlier version: what it told is not told again
-        state["followed"] = [i["id"] for i, _ in marked if i["id"] in told]
+        state["followed"] = [i["id"] for i, ms in marked if i["id"] in told and not all(m["passed"] for m in ms)]
+        state["passed"] = [i["id"] for i, ms in marked if i["id"] in told and all(m["passed"] for m in ms)]
+    state.setdefault("passed", [])
     fresh = [i for i in incidents if i["level"] >= ALARM and i["level"] > told.get(i["id"], 0)]
     for i in fresh:
         told[i["id"]] = i["level"]
@@ -147,7 +151,8 @@ def news(incidents, state, now, own=()):
         state["day"] = now.date().isoformat()
     alive = {i["id"] for i in incidents}
     state["told"] = {k: v for k, v in told.items() if k in alive}
-    state["followed"] = sorted(alive & set(state["followed"]))
+    for kind in ("followed", "passed"):
+        state[kind] = sorted(alive & set(state[kind]))
     return out
 
 

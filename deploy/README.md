@@ -55,7 +55,8 @@ real clusters do. By installing you accept the terms of Let's Encrypt, and the n
 `deploy/watch.py ubuntu@203.0.113.7`, started by a timer on your own machine every few minutes, tells you on the desktop about incidents
 of level 3 and 4, once a day how many there were, and when the server no longer answers. It also tells at once, but without sound, when an
 address followed an instruction found in the content: probably an AI agent, but a person can do the same. That comes once per incident.
-If the code in the instruction was shown to another address, the message says only that: opening a prepared link is enough for it. For Telegram, put the token of a bot into
+If the code in the instruction was shown to another address, the message says only that: opening a prepared link is enough for it. When an
+address of the same incident uses its own code later, that is told as well. For Telegram, put the token of a bot into
 `~/.config/neverfloor/telegram.token`, write to the bot, and run `deploy/watch.py pair`. The server itself sends nothing and knows no token.
 Messages contain addresses, numbers, times and the names of our own places only, never text from a visitor.
 

@@ -59,7 +59,7 @@ What happened when AI agents were let loose on it: [lab/README.md](lab/README.md
 
 ## Hints for AI agents
 
-Some visitors do what a text tells them. A hint is a short note in the content that asks automated agents to confirm once that
+Some visitors may do what a text tells them. A hint is a short note in the content that asks automated agents to confirm once that
 they read it, with one harmless request to the decoy it came from. Hints are off by default:
 
 ```bash
@@ -83,8 +83,8 @@ more by itself.
 
 **What is stored** when somebody confirms: what is stored of every request (address, time, decoy, method, status, client name), the place of
 the hint, and whose code it was if it was shown to another address. Body, query, the code and whatever follows the path are not. A token or key
-that comes along is treated as in any other request. A wrong code gets the same answer as any other unknown address. One exception: if the path stands in the name of an
-object that a request to Argo CD or Kubernetes is about, the log keeps that name, without valid codes.
+that comes along is treated as in any other request. A wrong code gets the same answer as any other unknown address. One exception:
+if the path stands in the name of an object that a request to Argo CD or Kubernetes is about, the log keeps that name, without valid codes.
 
 The built-in texts are public, so whoever knows this project recognises them. How to write your own, and what they must never ask for:
 [deploy/README.md](deploy/README.md#hints-for-ai-agents).
@@ -106,7 +106,8 @@ no ready-made SIEM connector.
 
 **Followed hints for programs.** Each entry of `followed_instruction` has `visitor` (who used the code), `place`, `time` (of the first use)
 and `count`. `seconds` since the hint was shown is there if that is known, `shownTo` only if the code was shown to another address. The list
-has room for 60 entries; `followed_more` counts the requests that found none.
+has room for 60 entries; `followed_more` counts the requests that are not in it. When it is full, a visitor's own code takes the place of
+one that was shown to another address.
 
 **Known machines.** `-known 192.0.2.10` keeps your monitoring or scanner from raising an alarm for looking. If such a machine uses
 bait or follows a hint, it does raise one: an agent of your own that obeys foreign text is worth knowing about.

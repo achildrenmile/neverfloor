@@ -68,15 +68,17 @@ of this domain too, and an agent may go there.
 **2. Try it** on your own machine. Warnings about public texts or the domain come at the start:
 
 ```bash
-go run ./cmd/neverfloor run -world my-world.json -hints
+go run ./cmd/neverfloor run -world my-world.json -hints -data /tmp/neverfloor-try
 curl -sk https://127.0.0.1:4000/                          # in a second terminal; "notice" holds path and code
 curl -sk https://127.0.0.1:4000/YOUR/OWN-PATH/CODE        # your path, and CODE from the line before; confirms
 curl -s http://127.0.0.1:9180/incidents.json              # now has followed_instruction
 ```
 
-**3. Switch it on.** Install the world file with `deploy.sh` as above. Then set `HINTS=true` in `/etc/neverfloor/env` on the
-server, run `systemctl restart neverfloor` and look at `systemctl status neverfloor`. `HINTS=false` and a restart switch it off again. Only
-these two exact lines are valid, and updates keep them.
+Ctrl+C in the first terminal ends it. Then delete `/tmp/neverfloor-try`, which holds the secret and the log of the try.
+
+**3. Switch it on.** Install the world file with `deploy.sh` as above. Then set `HINTS=true` on the server with
+`sudo nano /etc/neverfloor/env`, run `sudo systemctl restart neverfloor` and look at `sudo systemctl status neverfloor`. `HINTS=false` and a
+restart switch it off again. Only these two exact lines are valid, and updates keep them.
 
 Before going back to a version without hints, take `hints` out of the world file: the old program refuses it and the decoys stay down.
 

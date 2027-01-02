@@ -167,7 +167,7 @@ func run(args []string) error {
 	logDays := fs.Int("log-days", 90, "the log is kept for so many days")
 	hints := fs.Bool("hints", false, "show notes that ask automated agents for a harmless confirmation; the texts are in the world file")
 	var known prefixes
-	fs.Var(&known, "known", "own machines that scan, such as the monitoring, comma-separated; they raise an alarm only when they use bait")
+	fs.Var(&known, "known", "own machines that scan, such as the monitoring, comma-separated; they raise an alarm only when they use bait or follow a hint")
 	_ = fs.Parse(args)
 	if *logDays < 1 || *logMB < 1 {
 		return errors.New("log-days and log-mb must be at least 1")

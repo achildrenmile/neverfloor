@@ -29,6 +29,8 @@ Hints that ask automated agents for a harmless confirmation are off. To turn the
 run `systemctl restart neverfloor` and look at `systemctl status neverfloor`; updates keep it. Only the exact lines `HINTS=true` and
 `HINTS=false` are valid. Put your own path and texts (`hints`) in the world file first, the built-in ones are public. Your texts must never ask
 for data, credentials, changes, downloads or requests to another address: the program cannot check that.
+Choose a path that does not sound like an action, such as delete or restart.
+Before going back to a version without hints, take `hints` out of the world file: the old program refuses it and the decoys stay down.
 
 ## What the installation does
 

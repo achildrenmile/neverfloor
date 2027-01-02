@@ -40,6 +40,7 @@ const (
 const (
 	shareLooks   = 1 << 20
 	shareSerious = 4 << 20
+	shareFollows = 64 << 10 // one confirmation tells it all
 	maxSharers   = 50_000
 )
 
@@ -244,6 +245,8 @@ func (j *Journal) Add(e *Event) error {
 	room, most := j.limit/5*4, int64(shareLooks)
 	if who.worth >= bait {
 		room, most = j.limit, shareSerious
+	} else if who.worth == followed {
+		most = shareFollows
 	}
 	if j.used[who] > most {
 		j.dropped++

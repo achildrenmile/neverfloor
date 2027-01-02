@@ -200,6 +200,9 @@ func run(args []string) error {
 	if w.HintsOn() && w.PublicHints() {
 		fmt.Println("WARNING: the path or a text of the hints is still the public example, which anybody can recognise: put your own into the world file")
 	}
+	if w.HintsOn() && !w.ReservedDomain() {
+		fmt.Printf("WARNING: pages with hints also show hosts of %s, so this domain must be yours; one that ends in .example, .test, .invalid or .internal belongs to nobody\n", w.Domain)
+	}
 	logDir := filepath.Join(*data, "log")
 	journal, err := events.OpenJournal(logDir, *logMB<<20, time.Duration(*logDays)*24*time.Hour)
 	if err != nil {

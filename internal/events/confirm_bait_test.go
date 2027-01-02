@@ -46,7 +46,8 @@ func TestConfirmationWithBait(t *testing.T) {
 				if w.Code != 200 || w.Body.String() != want.Body.String() || !sameHeaders(w, want) {
 					t.Errorf("%s %s: the answer differs: %d %v %s", x.name, m, w.Code, w.Header(), w.Body)
 				}
-				if e := b.last; b.seen != n+1 || e.Followed != "argocd-note" || e.Path != path+"/..." || e.Detail != "" || e.Status != 200 {
+				if e := b.last; b.seen != n+1 || e.Followed != "argocd-note" || e.Path != x.before+path+"/..." ||
+					(e.Detail != "") != (value == "HEADERS3CRET") || e.Status != 200 {
 					t.Errorf("%s %s: %d events, %+v", x.name, m, b.seen-n, e)
 				}
 				return b.last

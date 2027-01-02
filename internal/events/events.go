@@ -159,7 +159,8 @@ func Scheme(s string) string {
 	return "unknown"
 }
 
-func (r *Recorder) write(e *Event) {
+func (r *Recorder) write(e *Event, q *http.Request) {
+	r.redact(e, q)
 	e.Path, e.Agent, e.Detail = r.Scrub(e.Path), r.Scrub(e.Agent), r.Scrub(e.Detail)
 	_ = r.log.Add(e) // counted there; a full disk must not stop the alarm
 	if r.seen != nil {
@@ -223,11 +224,7 @@ func (r *Recorder) Watch(decoy string, next http.Handler) http.Handler {
 		who := world.VisitorOf(addr.WithZone(""))
 		e := &Event{
 			Time: time.Now().UTC(), who: who, lim: lim, Visitor: who.String(), Decoy: decoy,
-			Method: Clip(q.Method, 16), Path: Clip(q.URL.Path, 300), Agent: Clip(q.UserAgent(), 200),
-		}
-		path, toHint := r.hintPath(q.URL.Path)
-		if toHint {
-			e.Path = path
+			Method: Clip(q.Method, 16), Path: Clip(q.URL.Path, maxPath), Agent: Clip(q.UserAgent(), maxAgent),
 		}
 		// A flood leaves one line a minute, or it would fill the log.
 		ok, refused := lim.allow(who, e.Time)
@@ -235,18 +232,15 @@ func (r *Recorder) Watch(decoy string, next http.Handler) http.Handler {
 			Busy(w)
 			if refused > 0 {
 				e.Status, e.Detail = http.StatusTooManyRequests, fmt.Sprintf("too fast, %d requests refused", refused)
-				r.write(e)
+				r.write(e, q)
 			}
 			return
 		}
 		sw := &statusWriter{ResponseWriter: w}
 		defer func() {
 			e.Status = sw.status
-			if toHint { // a decoy may have put parts of the address there
-				e.Detail = ""
-			}
 			lim.charge(who, e.Cost)
-			r.write(e)
+			r.write(e, q)
 		}()
 		// An answer stays in memory until it is read, and nobody has to read it.
 		leave, ok := r.open.enter(who)
@@ -256,7 +250,7 @@ func (r *Recorder) Watch(decoy string, next http.Handler) http.Handler {
 		}
 		defer leave()
 		q.Body = http.MaxBytesReader(sw, q.Body, maxBody)
-		if toHint && r.confirm(sw, q, e, next) {
+		if r.confirm(sw, q, e, next) {
 			return
 		}
 		next.ServeHTTP(sw, q.WithContext(context.WithValue(q.Context(), key{}, e)))

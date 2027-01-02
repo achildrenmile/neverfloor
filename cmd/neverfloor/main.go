@@ -197,6 +197,9 @@ func run(args []string) error {
 		return err
 	}
 	w.SwitchHints(*hints)
+	if w.HintsOn() && w.PublicHints() {
+		fmt.Println("WARNING: the path or a text of the hints is still the public example, which anybody can recognise: put your own into the world file")
+	}
 	logDir := filepath.Join(*data, "log")
 	journal, err := events.OpenJournal(logDir, *logMB<<20, time.Duration(*logDays)*24*time.Hour)
 	if err != nil {

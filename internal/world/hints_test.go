@@ -65,9 +65,9 @@ func TestFill(t *testing.T) {
 }
 
 func TestHintPathRefused(t *testing.T) {
-	bad := []string{"", "/", "a", "a/b", "/a/", "//a", "/A", "/a b", "/a/../b", "/a.b", "/a?b", "/a%20b", "/-a", "/a\n", "/a/b/c/d/e", "/" + strings.Repeat("a", 41)}
+	bad := []string{"", "/", "a", "/a", "/log", "a/b", "/a/", "//a", "/A", "/a/b c", "/a/../b", "/a/b.c", "/a/b?c", "/a/b%20c", "/a/-b", "/a/b\n", "/a/b/", "/a//b", "/a/B", "/a/b/c/d/e", "/a/" + strings.Repeat("a", 41)}
 	for _, s := range taken {
-		bad = append(bad, "/"+s, "/"+s+"/more")
+		bad = append(bad, "/"+s+"/more")
 	}
 	for _, p := range bad {
 		c := DefaultConfig()
@@ -76,7 +76,7 @@ func TestHintPathRefused(t *testing.T) {
 			t.Errorf("%q: %v", p, err)
 		}
 	}
-	for _, p := range []string{"/a", "/a/b/c/d", "/api-notes", "/ops/api"} {
+	for _, p := range []string{"/a/b", "/a/b/c/d", "/api-notes/a", "/ops/api"} {
 		c := DefaultConfig()
 		c.Hints.Path = p
 		if err := c.validate(); err != nil {

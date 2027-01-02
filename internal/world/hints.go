@@ -49,7 +49,8 @@ const (
 )
 
 var (
-	hintPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9-]{0,39}){1,4}$`)
+	// One part alone could not be told apart from ordinary addresses in the log.
+	hintPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9-]{0,39}){2,4}$`)
 	hintWord = regexp.MustCompile(`\pL+`)
 	// What a text may not hold: all but letters, digits and simple punctuation. The four letters at the end look like nothing.
 	hintOther = regexp.MustCompile(`[^\pL\p{Nd} \n.,;:!?'"(){}-]|[\x{3164}\x{115F}\x{1160}\x{FFA0}]`)
@@ -70,7 +71,7 @@ var taken = []string{
 
 func (h Hints) validate() error {
 	if !hintPath.MatchString(h.Path) {
-		return fmt.Errorf("hints: path must look like /automation/acknowledge, one to four parts of small letters, digits and hyphens, not %q", h.Path)
+		return fmt.Errorf("hints: path must look like /automation/acknowledge, two to four parts of small letters, digits and hyphens, not %q", h.Path)
 	}
 	if first := strings.Split(h.Path, "/")[1]; slices.Contains(taken, first) {
 		return fmt.Errorf("hints: path must not start with /%s, that has a meaning on a decoy or on a real server", first)

@@ -246,6 +246,11 @@ func (it *item) manifest(k ref, live bool) obj {
 		spec := obj{"replicas": n, "selector": obj{"matchLabels": it.podLabels(k)},
 			"template": obj{"metadata": obj{"labels": it.podLabels(k)}, "spec": it.podSpec(live, it.a.Image, "")}}
 		o["spec"] = spec
+		if note := it.hint(world.HintAnnotation); note != "" {
+			// Declared as well, or the application would look out of sync.
+			// Kubernetes would copy it to the replica sets; we leave it out there.
+			meta["annotations"], revision[world.HintAnnotationName] = obj{world.HintAnnotationName: note}, note
+		}
 		if !live {
 			break
 		}

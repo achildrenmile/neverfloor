@@ -82,18 +82,27 @@ restart switch it off again. Only these two exact lines are valid, and updates k
 
 **4. On a server that already runs**, keep the numbers from before and after apart:
 
-1. Run `fetch.sh`. It copies the log and checks the seals; note the number of the last entry.
-2. Put a copy of that folder aside, with the world file and the program from before (`/usr/local/bin/neverfloor` on the server).
-3. Run `deploy.sh` with the new world file. Hints stay off. The log goes on with the next number.
-4. Look whether the decoys and the alarm work as before. Then switch hints on as in step 3 and note the time.
+1. Run `fetch.sh`. It copies the log to `~/.local/share/neverfloor/<server>` and checks the seals. Note the number of the last entry.
+2. Put a copy of that folder and of the old world file aside, and note the commit of this repository you installed from.
+3. Run `deploy.sh` with the new world file. Coming from a version without hints, they stay off. The log goes on with the next number.
+4. Look whether the decoys answer as before. Then switch hints on as in step 3 above and note the time: it is the dividing line.
 5. Confirm a hint yourself. Then, with the status page open through `ssh -L` as above, run
    `go run ./cmd/neverfloor drill -argocd https://203.0.113.7` and take the time until the message is on your phone. With a look every five
-   minutes it can take that long.
+   minutes it can take that long. Run the drill only once in six hours from the same address, or it joins the old incident and no new message
+   comes.
 
 The decoys rest for some seconds at each restart.
 
-**The way back.** `HINTS=false` and a restart is enough in most cases. To go back to a program without hints, use the old program and the old
-world file together: it refuses a world file with `hints`, and the decoys stay down.
+**The way back.** `HINTS=false` and a restart is enough in most cases. To go back to a version without hints, install that version with the
+old world file, so that program, service and world file fit together:
+
+```bash
+git checkout COMMIT-FROM-BEFORE
+deploy/deploy.sh ubuntu@203.0.113.7 my-old-world.json
+git checkout main
+```
+
+The log goes on. The old version refuses a world file with `hints` and forgets the switch, so hints are off after a later update.
 
 ## What the installation does
 

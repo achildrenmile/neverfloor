@@ -25,6 +25,9 @@ These run on your own machine and need Go 1.27.5 or newer, `ssh` and `rsync`.
 
 The first key of the log is shown to your machine alone and is kept in `~/.config/neverfloor/`. It is not in any log of the server.
 
+Hints that ask automated agents for a harmless confirmation are off. To turn them on, set `HINTS=true` in `/etc/neverfloor/env` on the server
+and run `systemctl restart neverfloor`; updates keep it. Put your own texts (`hints`) in the world file first, the built-in ones are public.
+
 ## What the installation does
 
 - an own user without a shell, a systemd service that may write to one folder only, with 256 MB of memory at most

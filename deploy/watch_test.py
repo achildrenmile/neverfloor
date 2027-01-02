@@ -131,9 +131,18 @@ class Watch(unittest.TestCase):
         nets, err = self.own(b"192.0.2.7\nhome\n192.0.2.8/99\n192.0.2.9\n")
         self.assertEqual(nets, ["192.0.2.7/32", "192.0.2.9/32"])
         self.assertEqual(err, "own: line 2 is no address or network, skipped\nown: line 3 is no address or network, skipped\n")
-        nets, err = self.own(b"192.0.2.7\n\xff\n")
-        self.assertEqual(nets, [])
-        self.assertIn("cannot be read", err)
+        self.assertEqual(self.own(b"\n\n192.0.2.7 # \xff\r\n\xff\n192.0.2.9"),
+                         (["192.0.2.7/32", "192.0.2.9/32"], "own: line 4 is no address or network, skipped\n"))
+        self.assertEqual(self.own(b"::ffff:192.0.2.7\n::ffff:198.51.100.0/120\n"), (["192.0.2.7/32", "198.51.100.0/24"], ""))
+
+    @unittest.skipIf(os.geteuid() == 0, "root may read everything")
+    def test_own_file_without_permission(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(watch, "CONF", d), contextlib.redirect_stderr(io.StringIO()) as err:
+            with open(os.path.join(d, "own"), "w") as f:
+                f.write("192.0.2.7")
+            os.chmod(f.name, 0)
+            self.assertEqual(watch.own_networks(), [])
+        self.assertEqual(err.getvalue(), "own: cannot be read (PermissionError)\n")
 
     def test_own_in_summary(self):
         own = [watch.ipaddress.ip_network(n) for n in ("192.0.2.0/24", "2001:db8:1:2::/64")]

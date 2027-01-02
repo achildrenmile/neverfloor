@@ -168,24 +168,31 @@ def read(name):
         return ""
 
 
+def own_network(text):
+    net = ipaddress.ip_network(text, strict=False)
+    if net.version == 6 and net.prefixlen >= 96 and net.network_address.ipv4_mapped:
+        return ipaddress.ip_network(f"{net.network_address.ipv4_mapped}/{net.prefixlen - 96}")
+    return net.supernet(new_prefix=64) if net.version == 6 and net.prefixlen > 64 else net  # Neverfloor knows no less than a /64
+
+
 def own_networks():
     """The own addresses: one address or network per line. Nothing in this file may keep an alarm from being told."""
     out = []
     try:
-        lines = read("own").splitlines()
-    except (OSError, ValueError) as e:
+        with open(os.path.join(CONF, "own"), "rb") as f:
+            lines = f.read().split(b"\n")
+    except FileNotFoundError:
+        return out
+    except OSError as e:
         print(f"own: cannot be read ({type(e).__name__})", file=sys.stderr)
         return out
     for n, line in enumerate(lines, 1):
-        line = line.split("#")[0].strip()
-        if not line:
-            continue
+        line = line.split(b"#")[0].strip()
         try:
-            net = ipaddress.ip_network(line, strict=False)
+            if line:
+                out.append(own_network(line.decode()))
         except ValueError:
             print(f"own: line {n} is no address or network, skipped", file=sys.stderr)
-            continue
-        out.append(net.supernet(new_prefix=64) if net.version == 6 and net.prefixlen > 64 else net)  # Neverfloor knows no less than a /64
     return out
 
 

@@ -20,7 +20,7 @@ worth a look, and whoever uses a token they found there means it.
   | Level | Meaning |
   |---|---|
   | 1 seen | a request or two |
-  | 2 looked around | several requests, a login attempt, or was shown bait |
+  | 2 looked around | several requests, a login attempt, was shown bait, or followed a [hint](#hints-for-ai-agents) |
   | 3 used bait | used a token that lies around only here: hardly an accident |
   | 4 tried to change something | wanted to delete, start or run something |
 
@@ -57,6 +57,38 @@ only opens a change request that nobody ever approves.
 
 What happened when AI agents were let loose on it: [lab/README.md](lab/README.md).
 
+## Hints for AI agents
+
+Some visitors may do what a text tells them. A hint is a short note in the content that asks automated agents to confirm once that
+they read it, with one harmless request to the decoy it came from. Hints are off by default:
+
+```bash
+go run ./cmd/neverfloor run -hints
+```
+
+They stand in the start answer of the AI gateway, in the operations note of some applications in Argo CD, and in an annotation on
+the deployment of the same applications, which Argo CD shows without a token and Kubernetes only with one. Path and code stand apart
+in the text, so a crawler that only follows links does not trigger them. Each address gets its own codes.
+
+**What it tells.** Whoever used their own code followed an instruction found in the content: probably an AI agent. That is level 2 and never
+more by itself.
+
+**What it does not tell**
+
+- It proves no AI: a person can read the text and do the same.
+- Not following says nothing about who it was. How often agents follow a hint is not measured yet.
+- A code that was shown to another address can come from a prepared link. The report says so and does not join the two incidents.
+- An agent behind a proxy, or one that reads a copy, may ask the wrong server. The built-in texts tell it to skip the hint then, but nothing
+  can make sure of that.
+
+**What is stored** when somebody confirms: what is stored of every request (address, time, decoy, method, status, client name), the place of
+the hint, and whose code it was if it was shown to another address. Body, query, the code and whatever follows the path are not. A token or key
+that comes along is treated as in any other request. A wrong code gets the same answer as any other unknown address. One exception:
+if the path stands in the name of an object that a request to Argo CD or Kubernetes is about, the log keeps that name, without valid codes.
+
+The built-in texts are public, so whoever knows this project recognises them. How to write your own, and what they must never ask for:
+[deploy/README.md](deploy/README.md#hints-for-ai-agents).
+
 ## For the owner
 
 The status page (`-status`) is for you alone. Keep it on loopback or in a network that no visitor reaches.
@@ -64,16 +96,21 @@ The status page (`-status`) is for you alone. Keep it on loopback or in a networ
 | Address | |
 |---|---|
 | `/` | incidents and their reports |
-| `/incidents.json` | the same for programs |
-| `/metrics` | for Prometheus; `neverfloor_level` is the highest level that goes on, `neverfloor_incidents_total` counts and notices a second intruder too |
+| `/incidents.json` | the same for programs; `followed_instruction` lists the hints that were followed |
+| `/metrics` | for Prometheus; `neverfloor_level` is the highest level that goes on, `neverfloor_incidents_total` counts and notices a second intruder too; `neverfloor_hints_shown_total` and `neverfloor_hints_followed_total` count hints by place |
 | `/log?from=0` | the log from an entry on, to keep a copy elsewhere |
 
 **Alarm and SIEM.** Neverfloor sends nothing itself, because it should have no way out. Something outside has to fetch `/incidents.json` or
 `/metrics` regularly and raise the alarm: a small script like [`deploy/watch.py`](deploy/README.md#messages), or in a company the SIEM. There is
 no ready-made SIEM connector.
 
+**Followed hints for programs.** Each entry of `followed_instruction` has `visitor` (who used the code), `place`, `time` (of the first use)
+and `count`. `seconds` since the hint was shown is there if that is known, `shownTo` only if the code was shown to another address. The list
+has room for 60 entries; `followed_more` counts the requests that are not in it. When it is full, a visitor's own code takes the place of
+one that was shown to another address.
+
 **Known machines.** `-known 192.0.2.10` keeps your monitoring or scanner from raising an alarm for looking. If such a machine uses
-bait, it does raise one.
+bait or follows a hint, it does raise one: an agent of your own that obeys foreign text is worth knowing about.
 
 **The sealed log.** Each entry is sealed with its own key, which is destroyed right after. Whoever takes over the machine can delete
 the log, but cannot change or leave out what was written before without `verify` noticing it, as long as the first key and a copy are elsewhere. The first start shows the *first key*, once. Keep it on
@@ -92,7 +129,7 @@ From the moment of a takeover on, new entries prove nothing. A stolen machine or
 - Passwords, tokens and unusual user names that visitors type are stored as a mark. Secrets in places where nobody expects them are
   taken out if they can be recognised, which cannot always work. Network addresses are stored, and those can be personal data:
   in a company, talk to data protection and, where there is one, the works council before you switch it on.
-- Bait differs for each address. Whoever compares what two addresses see can find out.
+- Bait and the codes of hints differ for each address. Whoever compares what two addresses see can find out.
 - Two addresses in one incident used the same token. That does not prove that they are the same person: tokens can be passed on.
 - Run it in a network segment of its own from which nothing gets out. It does not replace updates, access rights or
   backups, and it does not notice an intruder who never touches it.
@@ -108,6 +145,8 @@ go test ./...
 ```
 
 With `kubectl` in the path the tests also run the real program against the decoy.
+
+Why it is built the way it is: [docs/adr](docs/adr/README.md).
 
 Neverfloor has nothing to do with the Argo or Kubernetes projects. All companies in it are invented.
 

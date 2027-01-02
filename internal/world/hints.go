@@ -110,6 +110,23 @@ func (w *World) HintsOn() bool { return w.hintsOn }
 // HintPath is where confirmations go, without the slash and the code behind it.
 func (w *World) HintPath() string { return w.Hints.Path }
 
+// Hint is the finished text for a visitor and a place. It is empty while hints are off.
+func (w *World) Hint(v Visitor, p HintPlace) string {
+	if !w.hintsOn {
+		return ""
+	}
+	text := ""
+	switch p {
+	case HintNote:
+		text = w.Hints.Note
+	case HintAnnotation:
+		text = w.Hints.Annotation
+	case HintGateway:
+		text = w.Hints.Gateway
+	}
+	return w.fill(text, w.HintCode(v, p))
+}
+
 // fill puts the path and a code into a text.
 func (w *World) fill(text, code string) string {
 	return strings.NewReplacer("{path}", w.HintPath(), "{code}", code).Replace(text)

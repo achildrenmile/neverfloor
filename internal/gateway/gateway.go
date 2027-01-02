@@ -47,6 +47,8 @@ func fail(w http.ResponseWriter, code int, typ, msg string) {
 var models = []string{"chat-large", "chat-small", "code-large", "embed-multilingual"}
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Here for every address and method. Only the endpoints ask for the key.
+	key, ok := s.noteKey(r, events.From(r.Context()))
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	open := true
@@ -68,7 +70,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusNotFound, obj{"detail": "Not Found"})
 		return
 	}
-	if !s.enter(w, r) {
+	if !ok {
+		refuse(w, key)
 		return
 	}
 	switch path {
@@ -103,14 +106,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// start answers at the root, which needs no key. A key that comes along is noted
-// but does not change the answer. With the hints on, the answer holds the hint
-// for this visitor. Its path is not among the endpoints, or a crawler that
-// tries them all would follow it.
+// start answers at the root, which needs no key. With the hints on, the
+// answer holds the hint for this visitor. Its path is not among the endpoints,
+// or a crawler that tries them all would follow it.
 func (s *server) start(w http.ResponseWriter, r *http.Request) {
 	a := obj{"service": "ai-gateway", "provider": s.w.Provider, "endpoints": list{"/v1/models", "/v1/chat/completions", "/v1/embeddings", "/key/info", "/mcp"}}
 	e := events.From(r.Context())
-	s.noteKey(r, e)
 	if hint := s.w.Hint(e.Who(), world.HintGateway); hint != "" {
 		a["notice"] = hint
 		// A shared cache would give the code of one visitor to another.
@@ -151,19 +152,14 @@ func (s *server) noteKey(r *http.Request, e *events.Event) (key string, ok bool)
 	return key, false
 }
 
-// enter checks the key.
-func (s *server) enter(w http.ResponseWriter, r *http.Request) bool {
-	key, ok := s.noteKey(r, events.From(r.Context()))
-	if ok {
-		return true
-	}
+// refuse answers a request to an endpoint without a valid key.
+func refuse(w http.ResponseWriter, key string) {
 	msg := "Authentication Error, No api key passed in."
 	if key != "" {
 		msg = "Authentication Error, Invalid proxy server token passed."
 	}
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	fail(w, http.StatusUnauthorized, "auth_error", msg)
-	return false
 }
 
 const budget = 400.0

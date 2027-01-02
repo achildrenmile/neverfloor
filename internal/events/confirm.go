@@ -13,6 +13,13 @@ import (
 // All decoys take it here, before they see the request themselves. An agent may
 // send more than it was asked for, so nothing else of the request is kept.
 
+// Checker is a decoy that can look at the token, key or cookie of a request on
+// its own. It notes in the event what it finds, as for any other request, and
+// touches neither the address nor the body.
+type Checker interface {
+	Check(q *http.Request, e *Event)
+}
+
 // followedMark stands in the log for whatever came after the path.
 const followedMark = "/..."
 
@@ -24,7 +31,8 @@ func (r *Recorder) hintsOn() bool { return r.hints != nil && r.hints.HintsOn() }
 
 // confirm answers a request with a valid code. Any other is left to the decoy.
 // It is only for requests that hintPath has found, so hints are on.
-func (r *Recorder) confirm(w http.ResponseWriter, q *http.Request, e *Event) bool {
+// Bait that comes along counts as ever: the decoy checks it before the answer.
+func (r *Recorder) confirm(w http.ResponseWriter, q *http.Request, e *Event, decoy http.Handler) bool {
 	switch q.Method {
 	case http.MethodGet, http.MethodHead, http.MethodPost:
 	default:
@@ -50,6 +58,9 @@ func (r *Recorder) confirm(w http.ResponseWriter, q *http.Request, e *Event) boo
 	e.Followed, e.Cluster = place.String(), cluster
 	if to != e.who {
 		e.HintFrom = to.String()
+	}
+	if c, ok := decoy.(Checker); ok {
+		c.Check(q, e)
 	}
 	r.thank(w, e.Decoy)
 	return true

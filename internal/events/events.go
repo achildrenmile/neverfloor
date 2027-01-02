@@ -256,7 +256,7 @@ func (r *Recorder) Watch(decoy string, next http.Handler) http.Handler {
 		}
 		defer leave()
 		q.Body = http.MaxBytesReader(sw, q.Body, maxBody)
-		if toHint && r.confirm(sw, q, e) {
+		if toHint && r.confirm(sw, q, e, next) {
 			return
 		}
 		next.ServeHTTP(sw, q.WithContext(context.WithValue(q.Context(), key{}, e)))

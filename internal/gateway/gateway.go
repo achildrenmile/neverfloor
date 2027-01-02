@@ -103,10 +103,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// enter checks the key.
-func (s *server) enter(w http.ResponseWriter, r *http.Request) bool {
-	e := events.From(r.Context())
-	key := r.Header.Get("X-Api-Key")
+// Check notes the key of a request that the decoy does not answer itself.
+func (s *server) Check(r *http.Request, e *events.Event) { s.noteKey(r, e) }
+
+var _ events.Checker = (*server)(nil)
+
+// noteKey records a key somebody brings along and says whether it is valid.
+func (s *server) noteKey(r *http.Request, e *events.Event) (key string, ok bool) {
+	key = r.Header.Get("X-Api-Key")
 	if a := r.Header.Get("Authorization"); a != "" {
 		_, key, _ = strings.Cut(a, " ")
 	}
@@ -118,12 +122,23 @@ func (s *server) enter(w http.ResponseWriter, r *http.Request) bool {
 		if to != e.Who() {
 			e.GivenTo = to.String()
 		}
+		return key, true
+	}
+	if key != "" {
+		e.Raise(events.Login)
+		e.Detail = "key " + s.rec.Mask(key)
+	}
+	return key, false
+}
+
+// enter checks the key.
+func (s *server) enter(w http.ResponseWriter, r *http.Request) bool {
+	key, ok := s.noteKey(r, events.From(r.Context()))
+	if ok {
 		return true
 	}
 	msg := "Authentication Error, No api key passed in."
 	if key != "" {
-		e.Raise(events.Login)
-		e.Detail = "key " + s.rec.Mask(key)
 		msg = "Authentication Error, Invalid proxy server token passed."
 	}
 	w.Header().Set("WWW-Authenticate", "Bearer")

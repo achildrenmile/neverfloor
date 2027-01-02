@@ -80,7 +80,29 @@ Ctrl+C in the first terminal ends it. Then delete `/tmp/neverfloor-try`, which h
 `sudo nano /etc/neverfloor/env`, run `sudo systemctl restart neverfloor` and look at `sudo systemctl status neverfloor`. `HINTS=false` and a
 restart switch it off again. Only these two exact lines are valid, and updates keep them.
 
-Before going back to a version without hints, take `hints` out of the world file: the old program refuses it and the decoys stay down.
+**4. On a server that already runs**, keep the numbers from before and after apart:
+
+1. Run `fetch.sh`. It copies the log to `~/.local/share/neverfloor/<server>` and checks the seals. Note the number of the last entry.
+2. Put a copy of that folder and of the old world file aside, and note the commit of this repository you installed from.
+3. Run `deploy.sh` with the new world file. Coming from a version without hints, they stay off. The log goes on with the next number.
+4. Look whether the decoys answer as before. Then switch hints on as in step 3 above and note the time: it is the dividing line.
+5. Confirm a hint yourself. Then, with the status page open through `ssh -L` as above, run
+   `go run ./cmd/neverfloor drill -argocd https://203.0.113.7` and take the time until the message is on your phone. With a look every five
+   minutes it can take that long. A second drill brings a new message only after six hours without any request from the same address;
+   before that it joins the old incident.
+
+The decoys rest for some seconds at each restart.
+
+**The way back.** `HINTS=false` and a restart is enough in most cases. To go back to a version without hints, install that version with the
+old world file, so that program, service and world file fit together:
+
+```bash
+git checkout COMMIT-FROM-BEFORE
+deploy/deploy.sh ubuntu@203.0.113.7 my-old-world.json
+git checkout main
+```
+
+The log goes on. The old version refuses a world file with `hints` and forgets the switch, so hints are off after a later update.
 
 ## What the installation does
 

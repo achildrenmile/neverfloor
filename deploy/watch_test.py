@@ -79,6 +79,17 @@ class Watch(unittest.TestCase):
         s = {}
         self.assertEqual([len(watch.reach(ok, s)) for ok in (0, 0, 1, 0, 0, 0, 0, 1, 1)], [0, 0, 0, 0, 0, 1, 0, 1, 0])
 
+    def test_improper_answer(self):
+        """Counts as a look without an answer. Nothing leaves the test."""
+        deep = b"[" * 10**6 + b"]" * 10**6
+        for answer in (deep, b"[", b"{}"):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(watch, "CONF", d), mock.patch.object(watch, "STATE", os.path.join(d, "watch.json")), \
+                    mock.patch.object(watch.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=answer)), \
+                    mock.patch.object(watch, "online", lambda: True), mock.patch.object(watch, "desktop") as told:
+                for looks in range(1, watch.DOWN_AFTER + 2):
+                    watch.watch("server")
+                    self.assertEqual(told.call_args_list, [mock.call(3, "Neverfloor", watch.T["down"])] if looks >= watch.DOWN_AFTER else [])
+
     def test_followed(self):
         s, a = {}, incident("a", 2)
         self.assertEqual(watch.news([a], s, NOW), [])

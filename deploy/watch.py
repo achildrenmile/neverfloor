@@ -236,7 +236,7 @@ def look(server):
             return None
         got = json.loads(r.stdout)
         return [] if got is None else got if isinstance(got, list) else None
-    except (subprocess.TimeoutExpired, ValueError):
+    except (subprocess.TimeoutExpired, ValueError, RecursionError):
         return None
 
 

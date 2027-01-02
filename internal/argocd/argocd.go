@@ -162,7 +162,7 @@ func (c *call) open(code int, contentType string) (out io.Writer, done func()) {
 }
 
 // send answers with JSON. Items are those the answer speaks of; if it holds
-// the token of one, the event says so.
+// the token or a hint of one, the event says so.
 func (c *call) send(v any, items ...*item) {
 	if !c.typeAllowed() {
 		return
@@ -181,12 +181,21 @@ func (c *call) send(v any, items ...*item) {
 	_, _ = out.Write(b)
 }
 
-// mark records that an answer with the token of an application goes out.
+// mark records that an answer with the token or a hint of an application goes out.
 func (c *call) mark(it *item, answer []byte) {
 	if it.leak != world.NoLeak && bytes.Contains(answer, []byte(it.token().Value)) {
 		c.e.Raise(events.BaitServed)
 		if c.e.Detail == "" {
 			c.e.Detail = events.Clip("token in "+it.name(), 200)
+		}
+	}
+	if c.r.Method == http.MethodHead || !it.w.Hinted(it.c, it.a, it.now) {
+		return // an answer to HEAD has no body
+	}
+	// No answer holds both, see appPage.
+	for _, p := range []world.HintPlace{world.HintNote, world.HintAnnotation} {
+		if bytes.Contains(answer, []byte(it.w.HintCode(c.e.Who(), p))) {
+			c.e.Hint = p.String()
 		}
 	}
 }

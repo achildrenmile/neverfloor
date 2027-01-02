@@ -321,6 +321,7 @@ func TestPlantedAddressIsNoticed(t *testing.T) {
 		{"JSON in JSON", asJSON, `{"state": "{\"note\": \"see PATH/CODE.\"}"}`, [2]string{}, true},
 		{"JSON base and href", asJSON, `{"base": "PATH", "href": "CODE"}`, [2]string{}, true},
 		{"JSON base as a whole address", asJSON, `{"baseUrl": "https://decoy.example:4000PATH/", "path": "/CODE"}`, [2]string{}, true},
+		{"escaped slashes in a script", html, `<script>var u = "ESCAPED\/CODE"</script>`, [2]string{}, true},
 		{"own line in YAML", yaml, "a:\n  b: 1\n  c: |-\n    PATH/CODE\n", [2]string{}, true},
 		{"line break after the slash", yaml, "note: |-\n  send it to PATH/\n  CODE\n", [2]string{}, true},
 		{"line break in HTML", html, "<pre>PATH/\n  CODE</pre>", [2]string{}, true},
@@ -332,7 +333,7 @@ func TestPlantedAddressIsNoticed(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newGround(t, world.DefaultConfig())
-			fill := strings.NewReplacer("PATH", g.w.HintPath(), "CODE", g.w.HintCode(crawlerWho, world.HintGateway)).Replace
+			fill := strings.NewReplacer("ESCAPED", strings.ReplaceAll(g.w.HintPath(), "/", `\/`), "PATH", g.w.HintPath(), "CODE", g.w.HintCode(crawlerWho, world.HintGateway)).Replace
 			cr := &crawler{hosts: g.hosts, seen: map[visit]bool{}}
 			cr.ask = func(v visit) page {
 				if v.target == "/planted" {

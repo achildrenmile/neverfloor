@@ -114,7 +114,7 @@ func (s *source) waysOut(t *testing.T, p goPackage, changed map[string]string) (
 		}
 		files, lines[name] = append(files, f), strings.Split(text, "\n")
 	}
-	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+	info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
 		if s.export[path] == "" {
 			return nil, fmt.Errorf("no compiled %s", path)
@@ -143,7 +143,7 @@ func (s *source) waysOut(t *testing.T, p goPackage, changed map[string]string) (
 		file, _ := at(f.Pos())
 		for _, i := range f.Imports {
 			if name := strings.Trim(i.Path.Value, `"`); !strings.HasPrefix(name, module) && !slices.Contains(packages, name) {
-				say(i.Pos(), name)
+				say(i.Pos(), "package "+name+` is not in the list "packages" in outgoing_test.go. Add it if it can neither connect nor start a program.`)
 			}
 		}
 		for _, d := range f.Decls {
@@ -163,6 +163,18 @@ func (s *source) waysOut(t *testing.T, p goPackage, changed map[string]string) (
 			}
 		}
 	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			if a, ok := n.(*ast.AssignStmt); ok && program {
+				for _, l := range a.Lhs {
+					if x, ok := ast.Unparen(l).(*ast.StarExpr); ok && types.Identical(info.TypeOf(x), types.Typ[types.String]) {
+						say(l.Pos(), "changes a setting: the addresses must stay as the owner gave them. Use a variable of your own.")
+					}
+				}
+			}
+			return true
+		})
+	}
 	in := func(parts []part, pos token.Pos) bool {
 		return slices.ContainsFunc(parts, func(p part) bool { return p.from <= pos && pos < p.to })
 	}
@@ -176,8 +188,12 @@ func (s *source) waysOut(t *testing.T, p goPackage, changed map[string]string) (
 		f, isFunc := o.(*types.Func)
 		if program && isFunc && from == p.ImportPath {
 			if file, _ := at(o.Pos()); file == "drill.go" && !(name == "drill" && in(start, id.Pos())) {
-				say(id.Pos(), "the drill")
+				say(id.Pos(), `the drill: it connects, so only its case in main() may start it. Call it nowhere else, and use none of its functions.`)
 			}
+		}
+		if isFunc && strings.HasPrefix(name, "ListenAndServe") { // of any type
+			say(id.Pos(), name+": it takes its address from somewhere else. Use net.Listen and Serve, as run does.")
+			continue
 		}
 		_, isConst := o.(*types.Const)
 		few, checked := onlyThese[from]
@@ -188,8 +204,8 @@ func (s *source) waysOut(t *testing.T, p goPackage, changed map[string]string) (
 			if isFunc && f.Signature().Recv() != nil {
 				known = receiver(f) // the code need not name the type
 			}
-			if !slices.Contains(strings.Fields(few), known) || strings.HasPrefix(name, "ListenAndServe") {
-				say(id.Pos(), from+"."+name)
+			if !slices.Contains(strings.Fields(few), known) {
+				say(id.Pos(), from+"."+name+` is not in the list "onlyThese" in outgoing_test.go. Add `+known+` there if it can neither connect, look up a name nor start a program.`)
 				continue
 			}
 		}
@@ -198,10 +214,10 @@ func (s *source) waysOut(t *testing.T, p goPackage, changed map[string]string) (
 			file, line := at(id.Pos())
 			text := strings.TrimSpace(lines[file][line-1])
 			if !program || file != "main.go" || !slices.Contains(listening, text) {
-				say(id.Pos(), "listens")
+				say(id.Pos(), `listens: this line is not in the list "listening" in outgoing_test.go. Add it there if its address comes only from the owner's settings.`)
 			} else if !slices.Contains(listens[text], line) {
 				if listens[text] = append(listens[text], line); len(listens[text]) > 1 {
-					say(id.Pos(), "listens once more")
+					say(id.Pos(), `listens once more: this line of the list "listening" in outgoing_test.go may stand in main.go only once. Write the second one differently and add it there if its address comes only from the owner's settings.`)
 				}
 			}
 		}
@@ -262,7 +278,9 @@ func TestPlantedConnectionIsNoticed(t *testing.T) {
 	check := func(p goPackage, what, file, text, want string) {
 		t.Helper()
 		got := s.waysOut(t, p, map[string]string{file: text})
-		if !slices.ContainsFunc(got, func(g string) bool { return strings.HasPrefix(g, file+":") && strings.HasSuffix(g, ": "+want) }) {
+		if !slices.ContainsFunc(got, func(g string) bool {
+			return strings.HasPrefix(g, file+":") && (strings.Contains(g, ": "+want+" ") || strings.Contains(g, ": "+want+": "))
+		}) {
 			t.Errorf("%s: not noticed as %s, only %v", what, want, got)
 		}
 	}
@@ -278,8 +296,9 @@ func TestPlantedConnectionIsNoticed(t *testing.T) {
 		{`"net"`, `_, _ = net.ResolveTCPAddr("tcp", "a:1")`, "net.ResolveTCPAddr"},
 		{`"net"`, `_, _ = net.ListenPacket("udp", ":0")`, "net.ListenPacket"},
 		{`"net"`, `_, _ = net.Listen("tcp", "a.example:0")`, "listens"},
-		{`"net/http"`, `_ = http.ListenAndServe("a.example:0", nil)`, "net/http.ListenAndServe"},
-		{`"net/http"`, `_ = (&http.Server{}).ListenAndServe()`, "net/http.ListenAndServe"},
+		{`"net/http"`, `_ = http.ListenAndServe("a.example:0", nil)`, "ListenAndServe"},
+		{`"net/http"`, `_ = (&http.Server{}).ListenAndServe()`, "ListenAndServe"},
+		{`"net/http"`, `var s interface{ ListenAndServe() error } = new(http.Server); _ = s.ListenAndServe()`, "ListenAndServe"},
 		{`"net/http"`, `_ = http.Server{Addr: "a.example:0"}`, "listens"},
 		{`"net/http"`, `_, _ = http.Get("")`, "net/http.Get"},
 		{`"net/http"`, `_, _ = http.Post("", "", nil)`, "net/http.Post"},
@@ -289,16 +308,16 @@ func TestPlantedConnectionIsNoticed(t *testing.T) {
 		{`"net/http"`, `_ = http.Transport{}`, "net/http.Transport"},
 		{`"crypto/tls"`, `_, _ = tls.Dial("tcp", "", nil)`, "crypto/tls.Dial"},
 		{`"crypto/tls"`, `_ = tls.Client(nil, nil)`, "crypto/tls.Client"},
-		{`"net/http/httputil"`, `_ = httputil.ReverseProxy{}`, "net/http/httputil"},
-		{`"net/http/cgi"`, `_ = cgi.Handler{Path: "curl"}`, "net/http/cgi"},
-		{`"go/build"`, `_, _ = build.Import("a.example/b", "", 0)`, "go/build"},
-		{`"net/rpc"`, `_, _ = rpc.Dial("tcp", "")`, "net/rpc"},
-		{`"net/smtp"`, `_, _ = smtp.Dial("")`, "net/smtp"},
-		{`"os/exec"`, `_ = exec.Command("curl")`, "os/exec"},
+		{`"net/http/httputil"`, `_ = httputil.ReverseProxy{}`, "package net/http/httputil"},
+		{`"net/http/cgi"`, `_ = cgi.Handler{Path: "curl"}`, "package net/http/cgi"},
+		{`"go/build"`, `_, _ = build.Import("a.example/b", "", 0)`, "package go/build"},
+		{`"net/rpc"`, `_, _ = rpc.Dial("tcp", "")`, "package net/rpc"},
+		{`"net/smtp"`, `_, _ = smtp.Dial("")`, "package net/smtp"},
+		{`"os/exec"`, `_ = exec.Command("curl")`, "package os/exec"},
 		{`"os"`, `_, _ = os.StartProcess("curl", nil, nil)`, "os.StartProcess"},
 		{`"syscall"`, `_, _ = syscall.Socket(2, 1, 0)`, "syscall.Socket"},
 		{`"syscall"`, `_, _, _ = syscall.RawSyscall(41, 2, 1, 0)`, "syscall.RawSyscall"},
-		{`_ "unsafe"`, ``, "unsafe"},
+		{`_ "unsafe"`, ``, "package unsafe"},
 	} {
 		check(decoy, c.code, "planted.go", "package gateway\nimport "+c.imports+"\nfunc planted() {\n"+c.code+"\n}\n", c.want)
 	}
@@ -327,7 +346,8 @@ func TestPlantedConnectionIsNoticed(t *testing.T) {
 		{`_, _ = net.Listen("tcp", "a.example:0")`, "listens"},
 		{"_ = server(\"a.example:0\", nil, aiCert.Server)", "listens"},
 		{`kubeServer.Addr = "a.example:0"`, "listens"},
-		{"_ = kubeServer.ListenAndServe()", "net/http.ListenAndServe"},
+		{`*statusAddr = "a.example:0"`, "changes a setting"},
+		{"_ = kubeServer.ListenAndServe()", "ListenAndServe"},
 		{"{\nown := kubeServer\nownListener, err := net.Listen(\"tcp\", own.Addr)\n_, _ = ownListener, err\n}", "listens once more"},
 	} {
 		text := strings.Replace(read("main.go"), before, c.code+"\n"+before, 1)

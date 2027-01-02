@@ -43,6 +43,10 @@ mount -t tmpfs -o mode=0755 none "$tmp" # so that no files of other users stay b
 rule=$here/outgoing.nft
 grep -qx 'install -m 0644 outgoing.nft /etc/neverfloor/outgoing.nft' "$here/install.sh" || fail "install.sh no longer installs outgoing.nft"
 grep -qx 'ExecStartPre=+/usr/sbin/nft -f /etc/neverfloor/outgoing.nft' "$here/neverfloor.service" || fail "the service no longer loads the rule"
+[[ $(grep -cE '^[[:space:]]*ExecStartPre[[:space:]]*=' "$here/neverfloor.service") == 1 ]] || fail "the service has more than one ExecStartPre, which could change the rule"
+! grep -qE '^[[:space:]]*ExecStartPost[[:space:]]*=' "$here/neverfloor.service" || fail "the service has an ExecStartPost, which could change the rule"
+! sed 's/#.*//' "$rule" | grep -qw include || fail "outgoing.nft includes another file, which install.sh does not install"
+[[ $(sed 's/#.*//' "$rule" | grep -oE 'skuid +[^ ]+' | sort -u) == 'skuid "neverfloor"' ]] || fail "outgoing.nft must name the user neverfloor, a number differs from server to server"
 user=$(sed -n 's/^User=//p' "$here/neverfloor.service")
 [[ $user == neverfloor ]] || fail "the service runs as $user"
 printf 'root:x:0:0::/:/bin/sh\n%s:x:990:990::/:/bin/false\n' "$user" >"$tmp/passwd"

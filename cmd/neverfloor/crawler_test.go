@@ -247,6 +247,7 @@ func findAddresses(kind, body string) (out found) {
 	}
 	done := map[string]bool{}
 	text := func(s string) {
+		s = strings.ReplaceAll(s, `\/`, "/") // as scripts write it
 		if strings.Contains(s, "url(") || strings.Contains(s, "@import") {
 			for _, m := range inStyle.FindAllStringSubmatch(s, -1) {
 				add(m[1] + m[2])

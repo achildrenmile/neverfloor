@@ -5,9 +5,9 @@
   deploy/watch.py pair                 finds the chat with your Telegram bot and shows who it is
   deploy/watch.py pair <chat id>       keeps it and sends a test
 
-Level 3 and 4 are told at once, and again when an incident gets worse; everything else once a day. Messages go to the desktop and,
-if ~/.config/neverfloor/telegram.token exists and a chat is paired, to Telegram. Nothing a visitor wrote gets into a message, only
-addresses, numbers and times.
+Level 3 and 4 are told at once, and again when an incident gets worse. That an instruction in the content was followed is told at once,
+too, but without sound. Everything else comes once a day. Messages go to the desktop and, if ~/.config/neverfloor/telegram.token exists
+and a chat is paired, to Telegram. Nothing a visitor wrote gets into a message, only addresses, numbers, times and the names of our places.
 """
 import datetime as dt
 import ipaddress
@@ -22,10 +22,14 @@ import urllib.request
 CONF = os.path.expanduser("~/.config/neverfloor")
 STATE = os.path.expanduser("~/.local/state/neverfloor/watch.json")
 ALARM, DOWN_AFTER, SUMMARY_HOUR, SINGLE = 3, 3, 8, 5
+PLACES = {"argocd-note": "operations note in Argo CD", "kubernetes-annotation": "annotation on a Kubernetes object",
+          "ai-gateway-start": "start answer of the AI gateway"}  # the only names that get into a message
 T = {
     3: "{who} used bait at {when}", 4: "{who} used bait and tried to change something ({n}x) at {when}",
     "no bait": "{who} tried to change something ({n}x) at {when}",
     "title": "Neverfloor level {level}", "more": "and {n} more", "many": "{n} new incidents of level 3 or more, {four} of them level 4",
+    "followed": "{who} followed an instruction found in the content ({place}) at {when}{after}. Probably an AI agent",
+    "after": ", {n} s after it was shown", "many followed": "{n} new incidents in which an instruction found in the content was followed, probably by AI agents",
     "down": "The server has not given a proper answer three times", "up": "The server answers again",
     "day": "{day}: {n} incidents from {v} addresses. Level 1: {a}, 2: {b}, 3: {c}, 4: {d}", "test": "Messages arrive here",
 }
@@ -45,6 +49,23 @@ def addresses(incident):
     return out
 
 
+def marks(incident):
+    """The instructions that were followed, as (time, place, seconds or None), the first one first. What is not as it should be is left out."""
+    out, got = [], incident.get("followed_instruction")
+    for f in got if isinstance(got, list) else []:
+        try:
+            place, seconds = PLACES[f["place"]], f.get("seconds")
+            out.append((moment(f["time"]), place, seconds if type(seconds) is int and 0 <= seconds < 10**7 else None))
+        except (TypeError, KeyError, ValueError, OverflowError, AttributeError):
+            pass
+    return sorted(out, key=lambda m: m[0])
+
+
+def named(incident):
+    who = addresses(incident) or ["?"]
+    return who[0] + (" " + T["more"].format(n=len(who) - 1) if len(who) > 1 else "")
+
+
 def proper(incidents):
     """Only the incidents that are what they should be: a server that was taken over can send anything."""
     out = []
@@ -61,6 +82,9 @@ def proper(incidents):
 def news(incidents, state, now):
     """What there is to tell, as (level, title, text). Changes state."""
     out, told = [], state.setdefault("told", {})
+    marked = [(i, m[0]) for i in incidents if (m := marks(i))]
+    if "followed" not in state:  # from an earlier version: what it told is not told again
+        state["followed"] = [i["id"] for i, _ in marked if i["id"] in told]
     fresh = [i for i in incidents if i["level"] >= ALARM and i["level"] > told.get(i["id"], 0)]
     for i in fresh:
         told[i["id"]] = i["level"]
@@ -69,10 +93,15 @@ def news(incidents, state, now):
         out.append((top, T["title"].format(level=top), T["many"].format(n=len(fresh), four=sum(i["level"] >= 4 for i in fresh))))
     else:
         for i in sorted(fresh, key=lambda i: i["last"]):
-            who = addresses(i) or ["?"]
-            name = who[0] + (" " + T["more"].format(n=len(who) - 1) if len(who) > 1 else "")
-            text = T["no bait" if i["level"] >= 4 and not i.get("clusters") else min(i["level"], 4)].format(who=name, when=moment(i["last"]).strftime("%H:%M"), n=len(i.get("changes") or []))
+            text = T["no bait" if i["level"] >= 4 and not i.get("clusters") else min(i["level"], 4)].format(who=named(i), when=moment(i["last"]).strftime("%H:%M"), n=len(i.get("changes") or []))
             out.append((i["level"], T["title"].format(level=i["level"]), text))
+    follows = [(i, m) for i, m in marked if i["id"] not in state["followed"]]
+    if len(follows) > SINGLE:
+        out.append((2, "Neverfloor", T["many followed"].format(n=len(follows))))
+    else:
+        for i, (when, place, seconds) in sorted(follows, key=lambda f: f[1][0]):
+            after = "" if seconds is None else T["after"].format(n=seconds)
+            out.append((2, "Neverfloor", T["followed"].format(who=named(i), place=place, when=when.strftime("%H:%M"), after=after)))
     yesterday = now.date() - dt.timedelta(days=1)
     if now.hour >= SUMMARY_HOUR and state.get("day", "") < now.date().isoformat():
         if "day" in state:  # not on the very first look
@@ -83,6 +112,7 @@ def news(incidents, state, now):
         state["day"] = now.date().isoformat()
     alive = {i["id"] for i in incidents}
     state["told"] = {k: v for k, v in told.items() if k in alive}
+    state["followed"] = sorted(alive & {*state["followed"], *(i["id"] for i, _ in marked)})
     return out
 
 

@@ -22,7 +22,7 @@ import urllib.request
 
 CONF = os.path.expanduser("~/.config/neverfloor")
 STATE = os.path.expanduser("~/.local/state/neverfloor/watch.json")
-ALARM, DOWN_AFTER, SUMMARY_HOUR, SINGLE = 3, 3, 8, 5
+ALARM, DOWN_AFTER, SUMMARY_HOUR, SINGLE, QUEUE = 3, 3, 8, 5, 50
 PLACES = {"argocd-note": "operations note in Argo CD", "kubernetes-annotation": "annotation on a Kubernetes object",
           "ai-gateway-start": "start answer of the AI gateway"}  # the only names that get into a message
 T = {
@@ -214,6 +214,13 @@ def save(state):
     os.replace(STATE + ".new", STATE)
 
 
+def shorten(queue):
+    """Makes the queue fit. The oldest message without sound goes first, an alarm only if there is nothing else."""
+    while len(queue) > QUEUE:
+        queue.pop(next((n for n, m in enumerate(queue) if m[0] < ALARM), 0))
+    return queue
+
+
 def watch(server):
     try:
         with open(STATE) as f:
@@ -231,8 +238,7 @@ def watch(server):
         desktop(*m)
     chat = read("telegram.chat")
     if chat and read("telegram.token"):
-        queue = state.get("queue", []) + [list(m) for m in todo]
-        state["queue"] = queue[-50:]
+        state["queue"] = shorten(state.get("queue", []) + [list(m) for m in todo])
         save(state)  # a message is told twice rather than never
         while state["queue"]:
             level, title, text = state["queue"][0]

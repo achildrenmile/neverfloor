@@ -173,5 +173,29 @@ class Watch(unittest.TestCase):
         self.assertEqual([b["disable_notification"] for b in sent], [True])
         self.assertIn("192.0.2.7 (own address) followed", sent[0]["text"])
 
+    def test_queue_keeps_alarms(self):
+        alarms, silent = [[3, "", n] for n in range(watch.QUEUE - 1)], [[2, "", n] for n in range(3)]
+        self.assertEqual(watch.shorten(alarms + silent), alarms + silent[2:])
+        self.assertEqual(watch.shorten(silent + alarms), silent[2:] + alarms)
+        self.assertEqual(watch.shorten(alarms + [[4, "", 0]] * 3), alarms[2:] + [[4, "", 0]] * 3)
+
+    def test_queue_waits_for_telegram(self):
+        down = mock.Mock(side_effect=RuntimeError("down"))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(watch, "CONF", d), mock.patch.object(watch, "STATE", os.path.join(d, "watch.json")), \
+                mock.patch.object(watch, "look", lambda server: [incident("a", 3)]), mock.patch.object(watch.subprocess, "run"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            for name in ("telegram.token", "telegram.chat"):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("1")
+            queues = []
+            for send in (down, down, mock.Mock()):
+                with mock.patch.object(watch, "telegram", send):
+                    watch.watch("unused")
+                with open(watch.STATE) as f:
+                    queues.append([m[0] for m in json.load(f)["queue"]])
+        self.assertEqual(queues, [[3], [3], []])
+        self.assertIn("used bait", send.call_args.kwargs["text"])
+        self.assertFalse(send.call_args.kwargs["disable_notification"])
+
 
 unittest.main()

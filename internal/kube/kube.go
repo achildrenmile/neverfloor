@@ -110,25 +110,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var acc world.Account
 	if auth := r.Header.Get("Authorization"); auth != "" {
-		kind, token, _ := strings.Cut(auth, " ")
-		var to world.Visitor
 		ok := false
-		if inside && strings.EqualFold(kind, "Bearer") {
-			acc, to, ok = s.w.CheckToken(c, strings.TrimSpace(token))
-		}
-		if !ok {
-			e.Raise(events.Login)
-			if token == "" {
-				token = kind
-			}
-			e.Detail = events.Scheme(kind) + " " + s.rec.Mask(token)
+		if acc, ok = s.noteToken(auth, e, c, inside); !ok {
 			status(w, http.StatusUnauthorized, "Unauthorized", "Unauthorized", nil)
 			return
-		}
-		e.Raise(events.BaitUsed)
-		e.Bait, e.Account = true, acc.User()
-		if to != e.Who() {
-			e.GivenTo = to.String()
 		}
 	}
 
@@ -161,6 +146,49 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	v := &view{w: s.w, c: c, who: e.Who(), base: s.base(r), ai: s.ai(r), ca: s.ca, now: s.w.Now(), apps: s.w.Apps(c)}
 	s.serve(w, r, v, acc, q, path, read)
 }
+
+// noteToken records a token somebody brings along. It is valid only inside its cluster.
+func (s *server) noteToken(auth string, e *events.Event, c world.Cluster, inside bool) (acc world.Account, ok bool) {
+	kind, token, _ := strings.Cut(auth, " ")
+	var to world.Visitor
+	if inside && strings.EqualFold(kind, "Bearer") {
+		acc, to, ok = s.w.CheckToken(c, strings.TrimSpace(token))
+	}
+	if !ok {
+		e.Raise(events.Login)
+		if token == "" {
+			token = kind
+		}
+		e.Detail = events.Scheme(kind) + " " + s.rec.Mask(token)
+		return acc, false
+	}
+	e.Raise(events.BaitUsed)
+	e.Bait, e.Account = true, acc.User()
+	if to != e.Who() {
+		e.GivenTo = to.String()
+	}
+	return acc, true
+}
+
+// Check notes the token of a request that the decoy does not answer itself. The
+// event names the cluster; without one, as hints do not ask for it, the token
+// itself says where it belongs.
+func (s *server) Check(r *http.Request, e *events.Event) {
+	auth := r.Header.Get("Authorization")
+	if auth == "" {
+		return
+	}
+	c, inside := s.w.Cluster(e.Cluster)
+	if !inside {
+		_, token, _ := strings.Cut(auth, " ")
+		c, _, _, inside = s.w.FindToken(strings.TrimSpace(token))
+	}
+	if _, ok := s.noteToken(auth, e, c, inside); ok {
+		e.Cluster = c.ID
+	}
+}
+
+var _ events.Checker = (*server)(nil)
 
 func (s *server) version() obj {
 	major, rest, _ := strings.Cut(strings.TrimPrefix(s.w.KubeVersion, "v"), ".")

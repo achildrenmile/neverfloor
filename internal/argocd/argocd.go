@@ -74,6 +74,13 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Check notes the token of a request that the decoy does not answer itself.
+func (s *server) Check(r *http.Request, e *events.Event) {
+	(&call{server: s, r: r, e: e}).noteToken()
+}
+
+var _ events.Checker = (*server)(nil)
+
 // noteToken records a token somebody brings along. It opens nothing here: like
 // the real one, the decoy then goes on as for an anonymous user.
 func (c *call) noteToken() {

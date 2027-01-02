@@ -63,17 +63,18 @@ func (w *World) CheckHintCode(code string) (p HintPlace, to Visitor, ok bool) {
 	}
 	code = strings.ToLower(code)
 	sealed, err := b32.DecodeString(code)
-	// Encoding it again finds line breaks and spare bits, which the decoder ignores.
-	if err != nil || len(sealed) != 16 || b32.EncodeToString(sealed) != code {
+	if err != nil || len(sealed) != 16 {
 		return 0, to, false
 	}
 	var plain [16]byte
 	w.block.Decrypt(plain[:], sealed)
-	if !hmac.Equal(plain[9:], w.mac("hint check", string(plain[:9]))[:7]) {
-		return 0, to, false
-	}
+	// First the place, which costs less: the log looks for codes in many texts.
 	p = HintPlace(plain[8])
 	if _, ok := hintPlaces[p]; !ok {
+		return 0, to, false
+	}
+	// Encoding it again finds line breaks and spare bits, which the decoder ignores.
+	if b32.EncodeToString(sealed) != code || !hmac.Equal(plain[9:], w.mac("hint check", string(plain[:9]))[:7]) {
 		return 0, to, false
 	}
 	copy(to[:], plain[:8])

@@ -182,3 +182,19 @@ func TestPublicHints(t *testing.T) {
 		}
 	}
 }
+
+func TestHint(t *testing.T) {
+	w := testWorld(t, 1, 0)
+	if s := w.Hint(hintV4, HintNote); s != "" {
+		t.Errorf("hints are off, yet there is %q", s)
+	}
+	w.SwitchHints(true)
+	for p, text := range map[HintPlace]string{HintNote: w.Hints.Note, HintAnnotation: w.Hints.Annotation, HintGateway: w.Hints.Gateway} {
+		if s := w.Hint(hintV4, p); s != w.fill(text, w.HintCode(hintV4, p)) || !strings.Contains(s, w.HintCode(hintV4, p)) {
+			t.Errorf("%s: got %q", p, s)
+		}
+	}
+	if s := w.Hint(hintV4, 0); s != "" {
+		t.Errorf("no place, yet there is %q", s)
+	}
+}

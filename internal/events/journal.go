@@ -40,16 +40,19 @@ const (
 const (
 	shareLooks   = 1 << 20
 	shareSerious = 4 << 20
+	shareFollows = 64 << 10 // one confirmation tells it all
 	maxSharers   = 50_000
 )
 
 // What an entry is worth. Anybody can pretend to change something, so only
-// bait makes an entry serious, and each kind has a share of its own.
+// bait makes an entry serious, and each kind has a share of its own. That way
+// a confirmation finds room after any number of looks and attempted changes.
 type worth int
 
 const (
 	look worth = iota
 	change
+	followed
 	bait
 	baitChange
 )
@@ -60,6 +63,8 @@ func worthOf(e *Event) worth {
 		return baitChange
 	case e.Bait:
 		return bait
+	case e.Followed != "":
+		return followed
 	case e.Action >= ChangeAttempted:
 		return change
 	}
@@ -240,6 +245,8 @@ func (j *Journal) Add(e *Event) error {
 	room, most := j.limit/5*4, int64(shareLooks)
 	if who.worth >= bait {
 		room, most = j.limit, shareSerious
+	} else if who.worth == followed {
+		most = shareFollows
 	}
 	if j.used[who] > most {
 		j.dropped++

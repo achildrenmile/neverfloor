@@ -66,6 +66,10 @@ type Event struct {
 	GivenTo string    `json:"givenTo,omitempty"` // the bait was given to somebody else
 	Detail  string    `json:"detail,omitempty"`
 
+	Hint     string `json:"hint,omitempty"`     // the place whose hint this answer showed
+	Followed string `json:"followed,omitempty"` // the place whose code came back
+	HintFrom string `json:"hintFrom,omitempty"` // the code was shown to somebody else
+
 	Cost float64 `json:"-"` // counts against the rate limit, on top of one per request
 
 	who world.Visitor
@@ -112,6 +116,8 @@ type Recorder struct {
 	key  []byte
 	seen func(*Event)
 	open crowd
+
+	hints *world.World // whose codes count, see TakeConfirmations
 }
 
 // NewRecorder writes events to the journal. key is for masks, and seen, which
@@ -219,6 +225,10 @@ func (r *Recorder) Watch(decoy string, next http.Handler) http.Handler {
 			Time: time.Now().UTC(), who: who, lim: lim, Visitor: who.String(), Decoy: decoy,
 			Method: Clip(q.Method, 16), Path: Clip(q.URL.Path, 300), Agent: Clip(q.UserAgent(), 200),
 		}
+		path, toHint := r.hintPath(q.URL.Path)
+		if toHint {
+			e.Path = path
+		}
 		// A flood leaves one line a minute, or it would fill the log.
 		ok, refused := lim.allow(who, e.Time)
 		if !ok {
@@ -232,6 +242,9 @@ func (r *Recorder) Watch(decoy string, next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w}
 		defer func() {
 			e.Status = sw.status
+			if toHint { // a decoy may have put parts of the address there
+				e.Detail = ""
+			}
 			lim.charge(who, e.Cost)
 			r.write(e)
 		}()
@@ -243,6 +256,9 @@ func (r *Recorder) Watch(decoy string, next http.Handler) http.Handler {
 		}
 		defer leave()
 		q.Body = http.MaxBytesReader(sw, q.Body, maxBody)
+		if toHint && r.confirm(sw, q, e) {
+			return
+		}
 		next.ServeHTTP(sw, q.WithContext(context.WithValue(q.Context(), key{}, e)))
 	})
 }

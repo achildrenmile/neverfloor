@@ -216,6 +216,7 @@ func run(args []string) error {
 		return err
 	}
 	rec := events.NewRecorder(journal, w.Key("masks"), tracker.Add)
+	rec.TakeConfirmations(w)
 
 	kubeBase, err := base(*host, *kubeAddr)
 	if err != nil {

@@ -44,12 +44,14 @@ const (
 )
 
 // What an entry is worth. Anybody can pretend to change something, so only
-// bait makes an entry serious, and each kind has a share of its own.
+// bait makes an entry serious, and each kind has a share of its own. That way
+// a confirmation finds room after any number of looks and attempted changes.
 type worth int
 
 const (
 	look worth = iota
 	change
+	followed
 	bait
 	baitChange
 )
@@ -60,6 +62,8 @@ func worthOf(e *Event) worth {
 		return baitChange
 	case e.Bait:
 		return bait
+	case e.Followed != "":
+		return followed
 	case e.Action >= ChangeAttempted:
 		return change
 	}

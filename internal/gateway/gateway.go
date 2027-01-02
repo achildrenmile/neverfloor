@@ -103,12 +103,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// start answers at the root, which needs no key. With the hints on it holds the
-// one for this visitor. Its path is not among the endpoints, or a crawler that
+// start answers at the root, which needs no key. A key that comes along is noted
+// but does not change the answer. With the hints on, the answer holds the hint
+// for this visitor. Its path is not among the endpoints, or a crawler that
 // tries them all would follow it.
 func (s *server) start(w http.ResponseWriter, r *http.Request) {
 	a := obj{"service": "ai-gateway", "provider": s.w.Provider, "endpoints": list{"/v1/models", "/v1/chat/completions", "/v1/embeddings", "/key/info", "/mcp"}}
 	e := events.From(r.Context())
+	s.noteKey(r, e)
 	if hint := s.w.Hint(e.Who(), world.HintGateway); hint != "" {
 		a["notice"] = hint
 		// A shared cache would give the code of one visitor to another.

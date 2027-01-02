@@ -34,7 +34,7 @@ func (w *World) CheckGatewayKey(key string) (c Cluster, to Visitor, ok bool) {
 		return c, to, false
 	}
 	raw, err := b64.DecodeString(rest)
-	if err != nil || !hmac.Equal(raw[16:], w.mac("gateway key", string(raw[:16]))[:8]) {
+	if err != nil || len(raw) != 24 || !hmac.Equal(raw[16:], w.mac("gateway key", string(raw[:16]))[:8]) {
 		return c, to, false
 	}
 	var plain [16]byte

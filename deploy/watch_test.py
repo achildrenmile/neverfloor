@@ -40,6 +40,15 @@ class Watch(unittest.TestCase):
         self.assertNotIn("evil", text)
         self.assertIn("203.0.113.9", text)
 
+    def test_address_with_zone(self):
+        own = [watch.ipaddress.ip_network("fe80::/64")]
+        for zone in ("fe80::1%eth0", "fe80::1%eth0/64", "fe80::%eth0/64"):
+            i = incident("a", 3, [zone])
+            self.assertEqual(watch.news([i], {}, NOW, own), [(3, "Neverfloor level 3", "? used bait at 06:00")], zone)
+            self.assertFalse(watch.is_own(i, own), zone)
+            i = incident("a", 3, [zone, "fe80::1"])
+            self.assertEqual(watch.news([i], {}, NOW, own)[0][2], "fe80::1 used bait at 06:00", zone)
+
     def test_improper(self):
         good = incident("a", 3)
         bad = [1, None, {}, good | {"level": "4"}, good | {"last": "soon"}, good | {"last": None}, good | {"id": []}, good | {"visitors": 5}, good | {"level": True}]
@@ -69,6 +78,28 @@ class Watch(unittest.TestCase):
     def test_gone_and_back(self):
         s = {}
         self.assertEqual([len(watch.reach(ok, s)) for ok in (0, 0, 1, 0, 0, 0, 0, 1, 1)], [0, 0, 0, 0, 0, 1, 0, 1, 0])
+
+    def test_improper_answer(self):
+        """Counts as a look without an answer. Nothing leaves the test."""
+        deep = b"[" * 10**6 + b"]" * 10**6
+        for answer in (deep, b"[", b"{}"):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(watch, "CONF", d), mock.patch.object(watch, "STATE", os.path.join(d, "watch.json")), \
+                    mock.patch.object(watch.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=answer)), \
+                    mock.patch.object(watch, "online", lambda: True), mock.patch.object(watch, "desktop") as told:
+                for looks in range(1, watch.DOWN_AFTER + 2):
+                    watch.watch("server")
+                    self.assertEqual(told.call_args_list, [mock.call(3, "Neverfloor", watch.T["down"])] if looks >= watch.DOWN_AFTER else [])
+
+    def test_visitor_that_is_no_text(self):
+        own = [watch.ipaddress.ip_network("0.0.0.0/0")]
+        nested = {}
+        for _ in range(10**5):  # too deep for str()
+            nested = {"a": nested}
+        for bad in (nested, {"a": 1}, ["192.0.2.7"], 5, True, None):
+            for visitors, who in (([bad], "?"), ([bad, "192.0.2.7"], "192.0.2.7")):
+                good = watch.proper([incident("a", 4, visitors, changes=["x"], clusters=["x"])])
+                self.assertEqual(len(good), 1)
+                self.assertEqual(watch.news(good, {}, NOW, own), [(4, "Neverfloor level 4", who + " used bait and tried to change something (1x) at 06:00")])
 
     def test_followed(self):
         s, a = {}, incident("a", 2)

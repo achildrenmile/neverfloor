@@ -46,6 +46,8 @@ def moment(text):
 def addresses(incident):
     out = []
     for v in incident.get("visitors") or []:
+        if not isinstance(v, str) or "%" in v:  # no text, or an address with a zone
+            continue
         try:
             out.append(str(ipaddress.ip_network(v, strict=False) if "/" in v else ipaddress.ip_address(v)))
         except ValueError:
@@ -106,7 +108,7 @@ def proper(incidents):
         try:
             if isinstance(i["id"], str) and type(i["level"]) is int and 0 <= i["level"] <= 4 and moment(i["last"]) and all(
                     isinstance(i.get(k) or [], list) for k in ("visitors", "changes", "clusters")):
-                out.append(i | {"visitors": [str(v) for v in i.get("visitors") or []]})
+                out.append(i)
         except (TypeError, KeyError, ValueError, OverflowError, AttributeError):
             pass
     return out
@@ -234,7 +236,7 @@ def look(server):
             return None
         got = json.loads(r.stdout)
         return [] if got is None else got if isinstance(got, list) else None
-    except (subprocess.TimeoutExpired, ValueError):
+    except (subprocess.TimeoutExpired, ValueError, RecursionError):
         return None
 
 

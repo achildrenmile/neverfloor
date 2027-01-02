@@ -29,7 +29,8 @@ The first key of the log is shown to your machine alone and is kept in `~/.confi
 
 What a hint is, what it tells and what is stored: [README.md](../README.md#hints-for-ai-agents). Hints are off until you switch them on.
 
-**1. Write your own path and texts** into your world file. The built-in ones are public, and a field you leave out keeps the built-in one. `world.example.json` shows them in full. This is only the form, the program refuses it as it stands:
+**1. Write your own path and texts** into your world file. The built-in ones are public, and a field you leave out keeps the built-in one.
+`world.example.json` shows them in full. This is only the form, the program refuses it as it stands:
 
 ```json
 "hints": {
@@ -72,8 +73,8 @@ curl -sk https://127.0.0.1:4000/your/own-path/CODE        # CODE from the line b
 curl -s http://127.0.0.1:9180/incidents.json              # now has followed_instruction
 ```
 
-**3. Switch it on.** Install the world file with `deploy.sh` as above. Then set `HINTS=true` in `/etc/neverfloor/env` on the server, run `systemctl restart neverfloor` and look at
-`systemctl status neverfloor`. `HINTS=false` and a restart switch it off again. Only these two exact lines are valid, and updates keep them.
+**3. Switch it on.** Install the world file with `deploy.sh` as above. Then set `HINTS=true` in `/etc/neverfloor/env` on the
+server, run `systemctl restart neverfloor` and look at `systemctl status neverfloor`. `HINTS=false` and a restart switch it off again. Only these two exact lines are valid, and updates keep them.
 
 Before going back to a version without hints, take `hints` out of the world file: the old program refuses it and the decoys stay down.
 

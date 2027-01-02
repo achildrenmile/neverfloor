@@ -97,6 +97,35 @@ func TestHintCodeRefused(t *testing.T) {
 	}
 }
 
+// Blocks made by hand with the right key: every byte of the check counts, and
+// so does the place.
+func TestHintCodeCheck(t *testing.T) {
+	w := testWorld(t, 1, 0)
+	seal := func(place byte, spoil func(check []byte)) string {
+		var plain, sealed [16]byte
+		copy(plain[:], hintV4[:])
+		plain[8] = place
+		copy(plain[9:], w.mac("hint check", string(plain[:9])))
+		spoil(plain[9:])
+		w.block.Encrypt(sealed[:], plain[:])
+		return b32.EncodeToString(sealed[:])
+	}
+	right := func([]byte) {}
+	for p := range hintPlaces {
+		if seal(byte(p), right) != w.HintCode(hintV4, p) {
+			t.Fatalf("%v: the block made by hand is not the code", p)
+		}
+		for i := range 7 {
+			for bit := range 8 {
+				refuseHintCode(t, w, seal(byte(p), func(check []byte) { check[i] ^= 1 << bit }))
+			}
+		}
+	}
+	for _, p := range []byte{0, 4, 255} {
+		refuseHintCode(t, w, seal(p, right))
+	}
+}
+
 func TestHintCodeIsNoOtherBait(t *testing.T) {
 	w := testWorld(t, 1, 0)
 	c := w.Clusters()[0]
